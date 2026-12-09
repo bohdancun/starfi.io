@@ -219,6 +219,14 @@ const SHIP_TYPES = {
   },
 };
 
+// Player ships are drawn and collide 1.75× smaller than before, so rocks read 1.75× bigger next to them
+// (pirates keep their size relative to rocks). Player firepower is cut 40%: damage and bullet speed;
+// bullet life is stretched by the same factor so range stays the same.
+const PLAYER_SIZE_SCALE = 1 / 1.75;
+const PLAYER_DAMAGE_MULT = 0.6;
+const PLAYER_BULLET_SPEED_MULT = 0.6;
+for (const t of Object.values(SHIP_TYPES)) t.r = Math.round(t.r * PLAYER_SIZE_SCALE * 10) / 10;
+
 // Every ship texture is drawn at this many world units per texture pixel (60 units across 128px).
 const SHIP_TEXTURE_SCALE = 60 / 128;
 
@@ -666,14 +674,15 @@ function resolveShipGuns() {
     const tex = SHIP_POLYS[id];
     if (!tex) throw new Error(`ship ${id}: cannot read ${ship.texture}`);
     ship.texW = tex.texW; ship.texH = tex.texH;
+    const k = ship.texScale = SHIP_TEXTURE_SCALE * PLAYER_SIZE_SCALE; // player ships are drawn smaller
     for (const g of ship.guns) {
       if (!BULLET_TYPES[g.bullet]) throw new Error(`ship ${id}: unknown bullet type ${g.bullet}`);
-      g.side    =  (g.x - tex.texW / 2) * SHIP_TEXTURE_SCALE;
-      g.forward = -(g.y - tex.texH / 2) * SHIP_TEXTURE_SCALE;
+      g.side    =  (g.x - tex.texW / 2) * k;
+      g.forward = -(g.y - tex.texH / 2) * k;
     }
     for (const e of ship.engines || []) {
-      e.side    =  (e.x - tex.texW / 2) * SHIP_TEXTURE_SCALE;
-      e.forward = -(e.y - tex.texH / 2) * SHIP_TEXTURE_SCALE;
+      e.side    =  (e.x - tex.texW / 2) * k;
+      e.forward = -(e.y - tex.texH / 2) * k;
     }
   }
 }
@@ -794,6 +803,17 @@ const DRONE_TYPES = {
              chargeTime: 0.5, beamTime: 0.4, // stop → aim (charge) → beam (stays put) → move again
              desc: 'stops, aims, then fires a beam through everything.' },
 };
+// Balance and size pass: every drone 30% weaker from tier 1 (damage and bullet speed; range kept by longer
+// bullet life), and drawn/colliding smaller to match the smaller player ships.
+const DRONE_POWER_MULT = 0.7;
+const DRONE_SIZE_MULT = 20 / 30;
+for (const d of Object.values(DRONE_TYPES)) {
+  if (d.damage) d.damage = d.damage.map(v => Math.round(v * DRONE_POWER_MULT * 10) / 10);
+  if (d.bulletSpeed) d.bulletSpeed = Math.round(d.bulletSpeed * DRONE_POWER_MULT);
+  d.r = Math.round(d.r * DRONE_SIZE_MULT * 10) / 10;
+  if (d.blockR) d.blockR = d.blockR.map(v => Math.round(v * DRONE_SIZE_MULT));
+  if (d.orbitR) d.orbitR = Math.round(d.orbitR * DRONE_SIZE_MULT);
+}
 const DRONE_ORDER = ['mining', 'defence', 'attack', 'laser'];
 const DRONE_KEYS = ['Z', 'X', 'C', 'V']; // per dock slot
 const DRONE_REBUILD_TIME = 15; // s after a drone is destroyed
@@ -819,6 +839,7 @@ const PIRATE_CONFIG = {
   gun: { x: 64, y: 16 },          // texture px: nose center (one gun, basic bullet)
   engines: [{ x: 64, y: 112 }],   // texture px, for the engine trail
   tint: '#C8D2FF',                // wasteland main color (its star tint; the wasteland has no other palette color)
+  biomeTints: { wasteland: '#C8D2FF', ember: '#FF6B5E', frost: '#87B4E9' }, // same pirates in every biome, tinted per home biome
   groupSize: [2, 3],
   groupCount: [3, 5],             // target number of groups, picked once at boot
   respawnDelay: 30,               // s after a whole group dies
@@ -875,7 +896,7 @@ const PIRATE_TYPES = Object.fromEntries(PIRATE_CONFIG.textures.map((texture, i) 
 // Per-ship values the client needs to draw ships and predict collisions with the right radius.
 // Built after resolveShipGuns() so the muzzle offsets exist.
 const SHIP_TYPES_CLIENT = Object.fromEntries(Object.entries({ ...SHIP_TYPES, ...PIRATE_TYPES }).map(([id, t]) => [id, {
-  name: t.name, texture: t.texture, r: t.r, viewFactor: t.viewFactor,
+  name: t.name, texture: t.texture, r: t.r, viewFactor: t.viewFactor, texScale: t.texScale ?? SHIP_TEXTURE_SCALE,
   guns: t.guns.map(g => ({ side: g.side, forward: g.forward, bullet: g.bullet })), // for muzzle flashes
   engines: (t.engines || []).map(e => ({ side: e.side, forward: e.forward })),      // for engine trails
 }]));
@@ -1902,7 +1923,8 @@ function fireShipGuns(p, shipTable, shipId, stats, wantFire) {
     p.gunCooldowns[gi] = Math.max(0, p.gunCooldowns[gi] - DT);
     if (!wantFire || p.gunCooldowns[gi] > 1e-9) continue;
     const g = ship.guns[gi];
-    const speed = stats.bulletSpeed * g.speedMult;
+    const pm = p.isPirate ? 1 : PLAYER_BULLET_SPEED_MULT; // players only; pirates unchanged
+    const speed = stats.bulletSpeed * g.speedMult * pm;
     const m = gunMuzzle(shipTable, shipId, gi, p.x, p.y, p.angle);
     // Spread: this bullet's own random offset, applied to its direction before the ship's velocity.
     const spread = (BULLET_TYPES[g.bullet].spread || 0) * Math.PI / 180;
@@ -1915,10 +1937,10 @@ function fireShipGuns(p, shipTable, shipId, stats, wantFire) {
       y: wrapY(m.y),
       vx: p.vx * inherit + Math.cos(dir) * speed,
       vy: p.vy * inherit + Math.sin(dir) * speed,
-      life: bt.life ?? BULLET_LIFE,
+      life: bt.life ?? BULLET_LIFE / pm, // slower bullets live longer: same range
       ownerId: p.id,
       ownerPirate: !!p.isPirate, // no friendly fire between pirates
-      damage: stats.bulletDamage * g.damageMult * (ship.damageMult ?? 1),
+      damage: stats.bulletDamage * g.damageMult * (ship.damageMult ?? 1) * (p.isPirate ? 1 : PLAYER_DAMAGE_MULT),
       type: g.bullet,
       gun: gi,
     };
@@ -2444,12 +2466,14 @@ const rndInt = ([a, b]) => a + Math.floor(Math.random() * (b - a + 1));
 const PIRATE_DECISION_TICKS = Math.max(1, Math.round(TICK_RATE / PIRATE_CONFIG.decisionHz));
 const PIRATE_TARGET_GROUPS = rndInt(PIRATE_CONFIG.groupCount); // picked once at boot
 
-const isWasteland = (x, y) => getBiomeAt(wrapX(x), wrapY(y)).id === 'wasteland';
-// Within the wasteland, or at most `leash` units past its border (biomes are horizontal bands).
-const inLeash = (x, y) => isWasteland(x, y) || isWasteland(x, y + PIRATE_CONFIG.leash) || isWasteland(x, y - PIRATE_CONFIG.leash);
+// Pirate groups live in a home biome (wasteland, ember or frost); same AI everywhere, only the tint differs.
+const PIRATE_BIOMES = ['wasteland', 'ember', 'frost'];
+const isWasteland = (x, y, biome = 'wasteland') => getBiomeAt(wrapX(x), wrapY(y)).id === biome;
+// Within the home biome, or at most `leash` units past its border (biomes are horizontal bands).
+const inLeash = (x, y, b = 'wasteland') => isWasteland(x, y, b) || isWasteland(x, y + PIRATE_CONFIG.leash, b) || isWasteland(x, y - PIRATE_CONFIG.leash, b);
 
-// A random point well inside the wasteland (within `radius` of (x, y) if given).
-function randomWastelandPoint(x, y, radius) {
+// A random point well inside the home biome (within `radius` of (x, y) if given).
+function randomWastelandPoint(x, y, radius, biome = 'wasteland') {
   for (let i = 0; i < 80; i++) {
     let px, py;
     if (x != null && i < 60) {
@@ -2458,7 +2482,7 @@ function randomWastelandPoint(x, y, radius) {
     } else {
       px = rand(WORLD_MIN, WORLD_MAX); py = rand(WORLD_MIN, WORLD_MAX);
     }
-    if (isWasteland(px, py) && isWasteland(px, py + 256) && isWasteland(px, py - 256) && clearOfRocks(px, py, 150)) return { x: px, y: py };
+    if (isWasteland(px, py, biome) && isWasteland(px, py + 256, biome) && isWasteland(px, py - 256, biome) && clearOfRocks(px, py, 150)) return { x: px, y: py };
   }
   return { x: x ?? 0, y: y ?? 0 };
 }
@@ -2488,9 +2512,10 @@ function makePirate(x, y, group) {
 }
 
 // A group of 2–3 around (cx, cy), each clear of rocks. `dev` groups aren't part of the population target.
-function spawnPirateGroup(cx, cy, dev = false) {
+function spawnPirateGroup(cx, cy, dev = false, biome = getBiomeAt(wrapX(cx), wrapY(cy)).id) {
+  if (!PIRATE_BIOMES.includes(biome)) biome = 'wasteland';
   const g = { id: nextPirateGroupId++, members: [], state: 'PATROL', targetId: null, since: -Infinity, commit: 0,
-              patrol: null, patrolSince: 0, rally: null, dev };
+              patrol: null, patrolSince: 0, rally: null, dev, biome, tint: PIRATE_CONFIG.biomeTints[biome] };
   const n = rndInt(PIRATE_CONFIG.groupSize);
   for (let i = 0; i < n; i++) {
     for (let tries = 0; tries < 20; tries++) {
@@ -2512,12 +2537,13 @@ function spawnPirateGroup(cx, cy, dev = false) {
 function managePirates() {
   const now = simTime();
   for (let i = pirateRespawns.length - 1; i >= 0; i--) {
-    if (now < pirateRespawns[i]) continue;
+    if (now < pirateRespawns[i].t) continue;
+    const biome = pirateRespawns[i].biome;
     for (let tries = 0; tries < 40; tries++) {
-      const pt = randomWastelandPoint();
+      const pt = randomWastelandPoint(undefined, undefined, undefined, biome);
       if (nearby(playerIndex, pt.x, pt.y, PIRATE_CONFIG.spawnMinPlayerDist).some(p => !p.dead)) continue;
       if (!clearOfRocks(pt.x, pt.y, 200)) continue;
-      spawnPirateGroup(pt.x, pt.y);
+      spawnPirateGroup(pt.x, pt.y, false, biome);
       pirateRespawns.splice(i, 1);
       break;
     }
@@ -2530,7 +2556,7 @@ function killPirate(p, hx = p.x, hy = p.y) {
   p.dead = true;
   playerDiedQueue.push({ // same death shatter event as players (client looks the ship up by id)
     id: p.id, x: Math.round(p.x), y: Math.round(p.y), angle: Math.round(p.angle * 100) / 100,
-    vx: Math.round(p.vx), vy: Math.round(p.vy), shipType: p.shipType, color: PIRATE_CONFIG.tint,
+    vx: Math.round(p.vx), vy: Math.round(p.vy), shipType: p.shipType, color: p.group.tint,
     hx: Math.round(wrapX(hx)), hy: Math.round(wrapY(hy)),
   });
   // Base loot like a medium rock, plus everything it stole (normal 5/3/1 split).
@@ -2544,7 +2570,7 @@ function killPirate(p, hx = p.x, hy = p.y) {
   g.members.splice(g.members.indexOf(p), 1);
   if (!g.members.length) {
     pirateGroups.delete(g);
-    if (!g.dev) pirateRespawns.push(simTime() + PIRATE_CONFIG.respawnDelay);
+    if (!g.dev) pirateRespawns.push({ t: simTime() + PIRATE_CONFIG.respawnDelay, biome: g.biome });
   }
 }
 
@@ -2578,7 +2604,7 @@ function setGroupState(g, state, targetId, now, force) {
   if (g.state === state && g.targetId === targetId) return;
   if (!force && now - g.since < g.commit) return; // hysteresis: minimum commit time
   g.state = state; g.targetId = targetId; g.since = now; g.commit = rnd(PIRATE_CONFIG.commitTime);
-  if (state === 'FLEE') { const c = groupCentroid(g); g.rally = randomWastelandPoint(c.x, c.y, 2500); }
+  if (state === 'FLEE') { const c = groupCentroid(g); g.rally = randomWastelandPoint(c.x, c.y, 2500, g.biome); }
   if (state === 'PATROL') g.patrol = null;
 }
 
@@ -2608,14 +2634,14 @@ function groupDecide(g, now) {
     }
   }
   if (attacker && g.targetId !== attacker.id) {
-    if (myPower >= playerPower(attacker) && inLeash(attacker.x, attacker.y)) setGroupState(g, 'ENGAGE', attacker.id, now, true);
+    if (myPower >= playerPower(attacker) && inLeash(attacker.x, attacker.y, g.biome)) setGroupState(g, 'ENGAGE', attacker.id, now, true);
     else setGroupState(g, 'FLEE', null, now, true);
     return;
   }
 
   if (g.state === 'ENGAGE') {
     const t = players.get(g.targetId);
-    if (!t || t.dead || !inLeash(t.x, t.y) || torusDist(c.x, c.y, t.x, t.y) > C.threatRadius * 1.6) {
+    if (!t || t.dead || !inLeash(t.x, t.y, g.biome) || torusDist(c.x, c.y, t.x, t.y) > C.threatRadius * 1.6) {
       setGroupState(g, 'PATROL', null, now, true); // target gone or leash exceeded: give up, return
       return;
     }
@@ -2628,7 +2654,7 @@ function groupDecide(g, now) {
   const margin = lone ? C.lonePowerMargin : C.powerMargin;
   let best = null, bestScore = -Infinity;
   for (const p of near) {
-    if (!inLeash(p.x, p.y)) continue;
+    if (!inLeash(p.x, p.y, g.biome)) continue;
     const st = computeStats(p), hpFrac = p.hp / st.maxHp;
     if (lone && hpFrac > C.loneTargetHpFrac) continue;
     const others = livePlayersNear(p.x, p.y, C.isolationRadius).filter(q => q !== p);
@@ -2644,7 +2670,7 @@ function groupDecide(g, now) {
     .some(o => torusDist(c.x, c.y, o.x, o.y) < C.lootRadius);
   setGroupState(g, hasLoot ? 'LOOT' : 'PATROL', null, now, false);
   if (g.state === 'PATROL' && (!g.patrol || torusDist(c.x, c.y, g.patrol.x, g.patrol.y) < 250 || now - g.patrolSince > 20)) {
-    g.patrol = randomWastelandPoint(c.x, c.y, C.patrolRadius);
+    g.patrol = randomWastelandPoint(c.x, c.y, C.patrolRadius, g.biome);
     g.patrolSince = now;
   }
 }
@@ -2913,7 +2939,7 @@ function pirateSteer(m, g, now) {
       const ax = torusDelta(m.x, threat.x, WORLD_W), ay = torusDelta(m.y, threat.y, WORLD_H);
       const a = Math.atan2(ay, ax) + (state === 'FLEE' ? m.fleeSide * 40 * DEG : 0); // scatter
       let gx = wrapX(m.x + Math.cos(a) * 400), gy = wrapY(m.y + Math.sin(a) * 400);
-      if (!inLeash(gx, gy)) { const w = randomWastelandPoint(m.x, m.y, 800); gx = w.x; gy = w.y; }
+      if (!inLeash(gx, gy, g.biome)) { const w = randomWastelandPoint(m.x, m.y, 800, g.biome); gx = w.x; gy = w.y; }
       steerTo(m, gx, gy, 1);
       return;
     }
@@ -2952,7 +2978,7 @@ function updatePirates() {
 function serializePirate(q) {
   return {
     id: q.id, x: round1(q.x), y: round1(q.y), angle: Math.round(q.angle * 100) / 100,
-    hp: Math.round(q.hp), maxHp: q.maxHp, dead: false, color: PIRATE_CONFIG.tint, shipType: q.shipType,
+    hp: Math.round(q.hp), maxHp: q.maxHp, dead: false, color: q.group.tint, shipType: q.shipType,
     th: (q.input.thrust || 0) > 0 ? 1 : 0, pirate: 1,
   };
 }
@@ -3108,7 +3134,7 @@ function droneShoot(p, d, dir, speed, damage) {
   const b = {
     id: nextBulletId++, x: wrapX(d.x + Math.cos(dir) * 14), y: wrapY(d.y + Math.sin(dir) * 14),
     vx: d.vx * 0.5 + Math.cos(a) * speed, vy: d.vy * 0.5 + Math.sin(a) * speed,
-    life: BULLET_LIFE, ownerId: p.id, ownerPirate: false, damage, type: 'drone', gun: -1,
+    life: BULLET_LIFE / DRONE_POWER_MULT, ownerId: p.id, ownerPirate: false, damage, type: 'drone', gun: -1,
   };
   bullets.push(b);
   bulletIndex.insert(b);
@@ -3170,7 +3196,7 @@ function updateDrones(p, wantFire) {
     const k = nth.get(d), kc = count[d.type];
     const anc = droneAnchor(p, d);
     const slotA = p.angle + Math.PI + (idx - (n - 1) / 2) * 0.8;
-    const idle = d.hold ? anc : { x: wrapX(p.x + Math.cos(slotA) * 64), y: wrapY(p.y + Math.sin(slotA) * 64) };
+    const idle = d.hold ? anc : { x: wrapX(p.x + Math.cos(slotA) * 44), y: wrapY(p.y + Math.sin(slotA) * 44) };
 
     if (d.type === 'mining') {
       const rock = nearestRock(anc.x, anc.y, def.range);
@@ -3194,7 +3220,7 @@ function updateDrones(p, wantFire) {
     } else if (d.type === 'attack') {
       const q = nearestEnemy(p, anc.x, anc.y, def.range);
       const sa = p.angle + 2.0 + k * 0.6;
-      const side = d.hold ? anc : { x: wrapX(p.x + Math.cos(sa) * 62), y: wrapY(p.y + Math.sin(sa) * 62) };
+      const side = d.hold ? anc : { x: wrapX(p.x + Math.cos(sa) * 42), y: wrapY(p.y + Math.sin(sa) * 42) };
       droneSteer(d, def, side.x, side.y, def.speed);
       const a = q ? leadAngle(d, q, def.bulletSpeed) : wantFire ? aim : null;
       faceToward(d, a ?? p.angle);
@@ -3222,7 +3248,7 @@ function updateDrones(p, wantFire) {
       } else {
         const q = nearestEnemy(p, anc.x, anc.y, def.range);
         const sa = p.angle - 2.0 - k * 0.6;
-        const side = d.hold ? anc : { x: wrapX(p.x + Math.cos(sa) * 62), y: wrapY(p.y + Math.sin(sa) * 62) };
+        const side = d.hold ? anc : { x: wrapX(p.x + Math.cos(sa) * 42), y: wrapY(p.y + Math.sin(sa) * 42) };
         droneSteer(d, def, side.x, side.y, def.speed);
         const a = q ? Math.atan2(torusDelta(q.y, d.y, WORLD_H), torusDelta(q.x, d.x, WORLD_W)) : wantFire ? aim : null;
         faceToward(d, a ?? p.angle);
@@ -3368,8 +3394,9 @@ function tick() {
 }
 
 initRocks();
-for (let i = 0; i < PIRATE_TARGET_GROUPS; i++) pirateRespawns.push(0); // initial groups spawn on the first pass
-console.log(`Pirates: ${PIRATE_TARGET_GROUPS} groups of ${PIRATE_CONFIG.groupSize.join('–')} in the wasteland; variants ${Object.keys(PIRATE_TYPES).join(', ')}`);
+// The same population target in each biome; initial groups spawn on the first pass.
+for (const biome of PIRATE_BIOMES) for (let i = 0; i < PIRATE_TARGET_GROUPS; i++) pirateRespawns.push({ t: 0, biome });
+console.log(`Pirates: ${PIRATE_TARGET_GROUPS} groups of ${PIRATE_CONFIG.groupSize.join('–')} in each of ${PIRATE_BIOMES.join(', ')}; variants ${Object.keys(PIRATE_TYPES).join(', ')}`);
 console.log(`World ${WORLD_W}×${WORLD_H} (${WORLD_MIN}…${WORLD_MAX}), ${CHUNKS_PER_AXIS}×${CHUNKS_PER_AXIS} chunks of ${CHUNK_SIZE}; ${rocks.length} rocks (${ROCKS_PER_CHUNK}/chunk); players spawn within ${SPAWN_RADIUS} of the origin`);
 // Fixed-timestep loop: real elapsed time feeds an accumulator that runs whole DT ticks. setInterval(tick, 16.67)
 // really ran every 16ms (Node truncates the delay → ~62 Hz) and lost time after stalls; this keeps 60 Hz on

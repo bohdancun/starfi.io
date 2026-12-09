@@ -212,28 +212,42 @@ function updateShootingStars(dt) {
   }
 }
 
+// New style: a round white head, a thick rounded tail that tapers and fades in steps, and a few
+// trailing dots — the same chunky rounded strokes as the rest of the game.
 function drawShootingStars(camX, camY) {
   const biome = wastelandDust.fade();
   if (!(biome > 0)) return;
+  ctx.save();
+  ctx.lineCap = 'round';
   for (const s of shootingStars) {
     const sx = s.x - torusDelta(camX, s.camX0, WORLD_W) * SHOOTING_STAR_PARALLAX;
     const sy = s.y - torusDelta(camY, s.camY0, WORLD_H) * SHOOTING_STAR_PARALLAX;
-    const nx = -s.vx / Math.hypot(s.vx, s.vy);
-    const ny = -s.vy / Math.hypot(s.vx, s.vy);
-    const tx = sx + nx * s.len;
-    const ty = sy + ny * s.len;
-    const grad = ctx.createLinearGradient(sx, sy, tx, ty);
+    const sp = Math.hypot(s.vx, s.vy), nx = -s.vx / sp, ny = -s.vy / sp;
     const a = Math.min(1, s.alpha * s.life * 2) * biome;
-    grad.addColorStop(0, `rgba(255,255,255,${a.toFixed(2)})`);
-    grad.addColorStop(0.3, `rgba(220,230,255,${(Math.min(1, s.alpha * s.life * 1.4) * biome).toFixed(2)})`);
-    grad.addColorStop(1, `rgba(180,200,255,0)`);
-    ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.lineTo(tx, ty);
-    ctx.strokeStyle = grad;
-    ctx.lineWidth = Math.max(0.5, s.life * 1.5) * SHOOTING_STAR_SIZE;
-    ctx.stroke();
+    const w0 = 2.5 * SHOOTING_STAR_SIZE * Math.max(0.4, Math.min(1, s.life * 1.5));
+    const STEPS = 6, segLen = s.len * 0.75 / STEPS;
+    for (let i = 0; i < STEPS; i++) {
+      const f = i / STEPS;
+      ctx.strokeStyle = `rgba(255,255,255,${(a * (1 - f) ** 1.4).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1, w0 * (1 - f * 0.85));
+      ctx.beginPath();
+      ctx.moveTo(sx + nx * segLen * i, sy + ny * segLen * i);
+      ctx.lineTo(sx + nx * segLen * (i + 1), sy + ny * segLen * (i + 1));
+      ctx.stroke();
+    }
+    // trailing dots past the tail
+    ctx.fillStyle = `rgba(255,255,255,${(a * 0.35).toFixed(3)})`;
+    for (let i = 0; i < 3; i++) {
+      const d = s.len * (0.82 + i * 0.08);
+      ctx.beginPath(); ctx.arc(sx + nx * d, sy + ny * d, Math.max(0.8, w0 * 0.3 * (1 - i * 0.25)), 0, Math.PI * 2); ctx.fill();
+    }
+    // head: soft halo + solid core
+    ctx.fillStyle = `rgba(255,255,255,${(a * 0.18).toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(sx, sy, w0 * 1.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = `rgba(255,255,255,${a.toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(sx, sy, w0 * 0.75, 0, Math.PI * 2); ctx.fill();
   }
+  ctx.restore();
 }
 
 // --- Biome particles (wasteland dust, Ember Belt embers) ---
@@ -1050,6 +1064,7 @@ function handleMessage(event) {
         localPlayer.shipType = p.shipType || 'basic';
         localPlayer.drones = p.drones || { slots: [], tiers: {} };
         localPlayer.dr = p.dr || [];
+        if (p.name) localPlayer.name = p.name;
         if (p.dead) { localPlayer.vx = 0; localPlayer.vy = 0; }
       } else {
         const existing = remotePlayers.get(p.id);
@@ -1389,8 +1404,9 @@ function getShipSilhouette(shipId, tintColor) {
   const img = texImg(ship.texture);
   if (!img._loaded) return null;
 
-  const drawW = Math.round((img.naturalWidth || ship.r * 2 / shipTextureScale) * shipTextureScale);
-  const drawH = Math.round((img.naturalHeight || ship.r * 2 / shipTextureScale) * shipTextureScale);
+  const ts = ship.texScale ?? shipTextureScale; // player ships are drawn smaller than pirates
+  const drawW = Math.round((img.naturalWidth || ship.r * 2 / ts) * ts);
+  const drawH = Math.round((img.naturalHeight || ship.r * 2 / ts) * ts);
 
   const c = document.createElement('canvas');
   c.width = drawW;
@@ -1413,8 +1429,9 @@ function drawShip(sx, sy, angle, color, shipId, flash = false, scale = 1, white 
   const img = texImg(ship.texture);
   const ready = img._loaded;
   // Every ship texture is drawn at the same pixel scale; the hitbox radius is separate (ship.r).
-  const drawW = Math.round((img.naturalWidth || r * 2 / shipTextureScale) * shipTextureScale);
-  const drawH = Math.round((img.naturalHeight || r * 2 / shipTextureScale) * shipTextureScale);
+  const ts = ship.texScale ?? shipTextureScale; // player ships are drawn smaller than pirates
+  const drawW = Math.round((img.naturalWidth || r * 2 / ts) * ts);
+  const drawH = Math.round((img.naturalHeight || r * 2 / ts) * ts);
 
   if (ready) {
     if (shipOffscreen.width !== drawW || shipOffscreen.height !== drawH) {
@@ -1547,7 +1564,24 @@ function drawRockRing(rock, size) {
   ctx.restore();
 }
 
+// Rocks drawn this frame (screen space), so laser beams can be cut out of rock bodies: a beam shows over
+// the hp ring and beyond the rock, never over its center.
+const rockBodiesOnScreen = [];
+const rockBodyCache = new Map(); // `${texture}|${size}` → body polygon inside the ring (local, unrotated)
+function rockBodyPoly(key, size) {
+  const ck = `${key}|${size}`;
+  let pts = rockBodyCache.get(ck);
+  if (pts) return pts;
+  const poly = rockShapes[key]?.localPoly;
+  if (!poly) return null;
+  const R = size / 2 - 1.5, k = (R - ROCK_RING_WIDTH) / R;
+  pts = poly.map(([x, y]) => [x * k, y * k]);
+  rockBodyCache.set(ck, pts);
+  return pts;
+}
+
 function drawRocks(camX, camY) {
+  rockBodiesOnScreen.length = 0;
   const tint = objectTint();
   for (const rock of serverRocks) {
     const dx = torusDelta(rock.x, camX, WORLD_W);
@@ -1588,6 +1622,7 @@ function drawRocks(camX, camY) {
     }
     drawRockRing(rock, drawSize);
     if (rock.cr && crystalInfo.drawOnTop) drawRockCrystals(rock);
+    rockBodiesOnScreen.push({ x: knock ? sx + knock.dx : sx, y: knock ? sy + knock.dy : sy, a: angle, size: drawSize, key: rock.texturePath });
     // Explosion rocks no longer show particles on their surface: the pulsing warning line under the hp ring
     // (drawRockRing) carries that warning. The shards still fly out when the rock explodes.
 
@@ -2483,10 +2518,11 @@ function drawEngineTrails(camX, camY) {
 
 // The ship's texture tinted with a color (same technique as drawShip), on its own canvas.
 function tintedShipCanvas(shipId, color) {
-  const img = texImg(shipType(shipId).texture);
+  const st = shipType(shipId), img = texImg(st.texture);
   if (!img._loaded) return null;
-  const w = Math.max(1, Math.round(img.naturalWidth * shipTextureScale));
-  const h = Math.max(1, Math.round(img.naturalHeight * shipTextureScale));
+  const ts = st.texScale ?? shipTextureScale;
+  const w = Math.max(1, Math.round(img.naturalWidth * ts));
+  const h = Math.max(1, Math.round(img.naturalHeight * ts));
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const g = c.getContext('2d');
@@ -3020,15 +3056,14 @@ function drawMinimap() {
 
   // Clip contents to rounded frame shape
   ctx.save();
-  roundRect(ctx, mx + 4 * k, my + 4 * k, size - 8 * k, size - 8 * k, 12 * k);
+  ctx.beginPath(); ctx.roundRect(mx + 1.5, my + 1.5, size - 3, size - 3, 16);
   ctx.clip();
 
-  // Background, then the biome tint of the camera's position (same weights as the world view). Inside
-  // the rounded clip, so no square corners show outside the frame.
-  ctx.fillStyle = 'rgba(0,0,0,0.65)';
+  // Same dark tint as the other panels, with a soft wash of the current biome's color.
+  ctx.fillStyle = 'rgba(5,5,5,0.85)';
   ctx.fillRect(mx, my, size, size);
   const [mr, mg, mb] = biomeMixRGB('minimapTint', BIOMES.wasteland.minimapTint);
-  ctx.fillStyle = `rgba(${mr}, ${mg}, ${mb}, 0.4)`;
+  ctx.fillStyle = `rgba(${mr}, ${mg}, ${mb}, 0.3)`;
   ctx.fillRect(mx, my, size, size);
 
   // Expanded view: current chunk highlight and chunk grid (fade in with the expansion).
@@ -3057,12 +3092,12 @@ function drawMinimap() {
   }
 
   // Rocks: normal ones first, XP rock markers on top.
-  ctx.fillStyle = '#ffffff';
   for (const rock of serverRocks) {
     if (rock.k === 'xp') continue;
     const [sx, sy] = toMini(rock.x, rock.y);
     if (!inside(sx, sy)) continue;
     const rr = Math.min(6, Math.max(2, rock.r * scale));
+    ctx.fillStyle = (rock.texturePath || '').startsWith('goldrocks') ? '#f0b33a' : 'rgba(255,255,255,0.85)';
     ctx.beginPath();
     ctx.arc(sx, sy, rr, 0, Math.PI * 2);
     ctx.fill();
@@ -3080,27 +3115,27 @@ function drawMinimap() {
     ctx.save();
     ctx.globalAlpha = 1 - t;
     for (const [, p] of remotePlayers) {
-      if (p.dead || p.pirate) continue; // players only
+      if (p.dead) continue;
       const [sx, sy] = toMini(p.x, p.y);
       if (!inside(sx, sy)) continue;
       ctx.beginPath();
-      ctx.arc(sx, sy, 3, 0, Math.PI * 2);
-      ctx.fillStyle = p.color;
-      ctx.fill();
+      if (p.pirate) { // pirates: small hollow rings in their biome tint
+        ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
+        ctx.strokeStyle = p.color; ctx.lineWidth = 1.5; ctx.stroke();
+      } else {
+        ctx.arc(sx, sy, 3, 0, Math.PI * 2);
+        ctx.fillStyle = p.color; ctx.fill();
+      }
     }
     ctx.restore();
   }
 
   // Self: dot on the normal minimap, cross-fading to a facing arrow when expanded.
   ctx.save();
-  ctx.globalAlpha = 1 - t;
-  ctx.beginPath();
-  ctx.arc(mx + half, my + half, 4, 0, Math.PI * 2);
   ctx.fillStyle = localPlayer.color || '#ffffff';
-  ctx.fill();
-  if (t > 0 && !localPlayer.dead) {
-    const L = MAP_SHIP_SIZE;
-    ctx.globalAlpha = t;
+  if (!localPlayer.dead) { // a facing arrow in the player's color with a dark edge
+    const L = MAP_SHIP_SIZE * (0.85 + 0.25 * t);
+    ctx.strokeStyle = '#050505'; ctx.lineWidth = 2; ctx.lineJoin = 'round';
     ctx.translate(Math.round(mx + half), Math.round(my + half));
     ctx.rotate(localPlayer.angle);
     ctx.beginPath();
@@ -3109,6 +3144,7 @@ function drawMinimap() {
     ctx.lineTo(-L * 0.15, 0);
     ctx.lineTo(-L * 0.4, -L * 0.4);
     ctx.closePath();
+    ctx.stroke();
     ctx.fill();
   }
   ctx.restore();
@@ -3127,21 +3163,20 @@ function drawMinimap() {
   ctx.restore();
 
   // Frame
-  if (minimapFrameReady) {
-    ctx.drawImage(minimapFrameImg, mx, my, size, size);
-  }
+  ctx.save();
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3; // same 3 px rounded white line as the cards and the dock
+  ctx.beginPath(); ctx.roundRect(mx + 1.5, my + 1.5, size - 3, size - 3, 16); ctx.stroke();
+  ctx.restore();
 
   // Coordinates + ping above minimap
-  ctx.save();
-  ctx.font = `${Math.round(13 * ks)}px "Pixelify Sans"`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "bottom";
-  ctx.fillStyle = "rgba(255,255,255,0.7)";
-  ctx.fillText(
-    `X: ${Math.round(localPlayer.x)}; Y: ${Math.round(localPlayer.y)} | PING: ${ping}`,
-    mx + half,
-    my - 8 * ks
-  );
+  ctx.save(); // small hints above: map key and ping (no coordinates)
+  ctx.font = `${Math.round(12 * ks)}px "Pixelify Sans"`;
+  ctx.textBaseline = 'bottom';
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.textAlign = 'right';
+  ctx.fillText(`ping ${ping}`, mx + size - 4, my - 8 * ks);
+  ctx.textAlign = 'left';
+  ctx.fillText(mapMode === 1 ? 'M: full map' : 'M: bigger', mx + 4, my - 8 * ks);
   ctx.restore();
 
   // Death point outside minimap — dot on the contour pointing toward it
@@ -3410,17 +3445,7 @@ function drawUpgradeBar() {
 const HUD_INFO_PAD  = 24;  // ref px from the HUD safe rect's edge
 const HUD_INFO_FONT = 14;
 function drawHUD() {
-  const { s, safe } = layout();
-  const x = safe.right - HUD_INFO_PAD * s, y = safe.y + HUD_INFO_PAD * s, line = (HUD_INFO_FONT + 8) * s;
-  ctx.font = `${Math.round(HUD_INFO_FONT * s)}px "Pixelify Sans"`;
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'top';
-  ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  ctx.fillText(`X: ${Math.floor(localPlayer.x)}  Y: ${Math.floor(localPlayer.y)}`, x, y);
-  ctx.fillStyle = fps >= 55 ? 'rgba(74,222,128,0.8)' : fps >= 30 ? 'rgba(250,204,21,0.8)' : 'rgba(239,68,68,0.8)';
-  ctx.fillText(`${fps} fps`, x, y + line);
-  ctx.fillStyle = 'rgba(255,255,255,0.6)';
-  ctx.fillText(`players online: ${onlineCount}`, x, y + line * 2);
+  // Coordinates, fps and player count used to sit in the top-right corner; removed for a cleaner screen.
 }
 
 // --- Top-left status panel: ship card + health / level / gold bars ---
@@ -3592,19 +3617,64 @@ function statusBarText(text, x0, w, cy, color) {
   ctx.fillText(text, tx, ty);
 }
 
+// Top-left status panel: a dark tint (like the upgrade bar's panel), the ship lying at 45° with its class name,
+// then the health / level / gold bars.
+const HUD_PANEL = { w: 192, pad: 16, head: 60, ship: 52, tilt: Math.PI / 4 };
+// The ship texture tinted (white → player color, black stays) and fitted into a size×size box, cached.
+const hudShipCache = new Map();
+function hudShipCanvas(shipId, color, size) {
+  const key = `${shipId}|${color}|${size}`;
+  if (hudShipCache.has(key)) return hudShipCache.get(key);
+  const img = texImg(shipType(shipId).texture);
+  if (!img._loaded || !img.naturalWidth) return null;
+  const k = size / Math.max(img.naturalWidth, img.naturalHeight);
+  const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0, w, h);
+  g.globalCompositeOperation = 'multiply'; g.fillStyle = color; g.fillRect(0, 0, w, h);
+  g.globalCompositeOperation = 'destination-in'; g.drawImage(img, 0, 0, w, h);
+  hudShipCache.set(key, c);
+  return c;
+}
 function drawHudPanel() {
   if (myId === null || !statusPanel.ready) return;
-  const C = STATUS_PANEL_CONFIG, P = statusPanel;
-  const card = statusCardImg(localPlayer.shipType || C.fallbackClass);
-  if (!card._loaded) return; // bars take their width from the card
-  const scaled = scaledStatusCard(card);
-  const x0 = C.corner, w = scaled.width;
+  const C = STATUS_PANEL_CONFIG, P = statusPanel, H = HUD_PANEL;
+  const px = C.corner, py = C.corner, w = H.w;
+  const x0 = px + H.pad;
+  const barTop = py + H.pad + H.head;
+  const barY = i => barTop + C.barGap + i * (C.barHeight + C.barGap);
+  const panelH = barY(2) + C.barHeight + H.pad - py;
+  hudPanelBottom = py + panelH; // the drone dock starts below the panel
   ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(scaled, x0, C.corner);
 
-  const barY = i => C.corner + scaled.height + C.barGap + i * (C.barHeight + C.barGap);
-  hudPanelBottom = barY(2) + C.barHeight; // the drone dock starts below the last bar
+  ctx.fillStyle = 'rgba(5,5,5,0.82)';
+  ctx.beginPath(); ctx.roundRect(px, py, w + H.pad * 2, panelH, 18); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(px, py, w + H.pad * 2, panelH, 18); ctx.stroke();
+
+  // Ship, lying at 45°, in the player's color; class name next to it.
+  const shipId = localPlayer.shipType || C.fallbackClass;
+  const tinted = hudShipCanvas(shipId, localPlayer.color || '#ffffff', H.ship);
+  const scx = x0 + H.ship / 2, scy = py + H.pad + H.head / 2;
+  if (tinted) {
+    ctx.save();
+    ctx.translate(scx, scy); ctx.rotate(H.tilt);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(tinted, -tinted.width / 2, -tinted.height / 2);
+    ctx.restore();
+  }
+  const name = (shipType(shipId)?.name || shipId).toLowerCase();
+  ctx.font = '20px "Pixelify Sans"';
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(name, x0 + H.ship + 14, scy - 7);
+  ctx.font = '12px "Pixelify Sans"';
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.fillText(localPlayer.nickname || '', x0 + H.ship + 14, scy + 13);
+
+  ctx.imageSmoothingEnabled = false;
   const cyOf = i => barY(i) + C.barHeight / 2;
 
   // Health: track, loss trail, fill.
@@ -3815,7 +3885,7 @@ const droneHitBoxes = [];      // [{x, y, w, h, id, kind: 'buy'|'upgrade'|'mode'
 const droneBeams = [];         // laser beams { x, y, a, len, c, life, t0 }
 const droneRender = new Map(); // `${owner}:${uid}` → { x, y, a, seen } smoothed draw position
 let hudPanelBottom = 260;
-const DRONE_DRAW = 30;
+const DRONE_DRAW = 20; // matches the smaller player ships
 
 const droneSend = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
 const sendDroneBuy = type => droneSend({ type: 'buyDrone', id: type });
@@ -3864,6 +3934,23 @@ function drawDrones(camX, camY) {
     const ex = sx + Math.cos(b.a) * b.len, ey = sy + Math.sin(b.a) * b.len;
     const k = 1 - t * t; // holds full width, then collapses
     ctx.save();
+    // Clip out the bodies of rocks the beam crosses: it shows over their hp ring and past them.
+    ctx.beginPath();
+    ctx.rect(-10, -10, viewW + 20, viewH + 20);
+    const L2 = (ex - sx) ** 2 + (ey - sy) ** 2 || 1;
+    for (const rb of rockBodiesOnScreen) {
+      const tt = Math.max(0, Math.min(1, ((rb.x - sx) * (ex - sx) + (rb.y - sy) * (ey - sy)) / L2));
+      if (Math.hypot(rb.x - (sx + (ex - sx) * tt), rb.y - (sy + (ey - sy) * tt)) > rb.size / 2 + 4) continue;
+      const pts = rockBodyPoly(rb.key, rb.size);
+      if (!pts) continue;
+      const c = Math.cos(rb.a), sn = Math.sin(rb.a);
+      pts.forEach(([x, y], i) => {
+        const px = rb.x + x * c - y * sn, py = rb.y + x * sn + y * c;
+        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      });
+      ctx.closePath();
+    }
+    ctx.clip('evenodd');
     ctx.lineCap = 'round';
     ctx.strokeStyle = b.c; ctx.lineWidth = 12 * k + 1;
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
@@ -3894,19 +3981,10 @@ function drawDrones(camX, camY) {
         ctx.lineWidth = 2; ctx.setLineDash([10, 8]);
         ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(r.a) * 760, sy + Math.sin(r.a) * 760); ctx.stroke();
         ctx.setLineDash([]); ctx.globalAlpha = 0.9; ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.arc(sx, sy, 22 + 4 * Math.sin(now / 70), 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(sx, sy, 15 + 3 * Math.sin(now / 70), 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
       }
       drawDroneSprite(type, sx, sy, r.a, DRONE_DRAW);
-      if (hpf < 0.999) { // hp ring only when hurt
-        ctx.save();
-        ctx.lineCap = 'round'; ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-        ctx.beginPath(); ctx.arc(sx, sy, 21, 0, Math.PI * 2); ctx.stroke();
-        ctx.strokeStyle = '#ff5a5a';
-        ctx.beginPath(); ctx.arc(sx, sy, 21, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, hpf)); ctx.stroke();
-        ctx.restore();
-      }
     }
   }
   for (const [k, r] of droneRender) if (now - r.seen > 2000) droneRender.delete(k);
@@ -3958,15 +4036,10 @@ function drawDroneDock() {
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillText(droneKeys[i] || '', x0 + 8, y + 11);
     drawPips(x0 + S - 18, y + 11, tiers[d.type] || 1, 3, def.color, 5, 2);
-    drawDroneSprite(d.type, x0 + S / 2, y + S / 2 + 1, -Math.PI / 2, 26, rebuilding ? 0.3 : d.hold ? 0.7 : 1);
+    drawDroneSprite(d.type, x0 + S / 2, y + S / 2 + 3, -Math.PI / 2, 28, rebuilding ? 0.3 : d.hold ? 0.7 : 1);
     if (rebuilding) {
       ctx.font = '12px "Pixelify Sans"'; ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.textAlign = 'center';
       ctx.fillText(`${d.rb}s`, x0 + S / 2, y + S - 9);
-    } else {
-      const bw = S - 18, f = Math.max(0, Math.min(1, d.hp / d.mhp));
-      ctx.fillStyle = 'rgba(255,255,255,0.16)';
-      ctx.beginPath(); ctx.roundRect(x0 + 9, y + S - 10, bw, 4, 2); ctx.fill();
-      if (f > 0) { ctx.fillStyle = '#ff5a5a'; ctx.beginPath(); ctx.roundRect(x0 + 9, y + S - 10, Math.max(4, bw * f), 4, 2); ctx.fill(); }
     }
     droneHitBoxes.push({ x: x0, y, w: S, h: S, id: i, kind: 'mode' });
     if (hovered) {
@@ -4487,13 +4560,13 @@ function drawClassMenu() {
 
 const MAP_MARGIN          = 24;    // panel distance from the HUD safe rect's edge
 const MAP_PAD             = 20;    // map square inset from the panel border
-const MAP_HEADER          = 44;    // header row (title + current chunk) above the map square
+const MAP_HEADER          = 48;    // header row (title + current chunk) above the map square
 const MAP_BORDER          = 4;
 const MAP_RADIUS          = 14;
 const MAP_FILL            = 'rgba(0,0,0,0.8)';
 const MAP_TITLE_FONT_PX   = 32;
 const MAP_INFO_FONT_PX    = 20;
-const MAP_TIP_FONT_PX     = 16;
+const MAP_TIP_FONT_PX     = 13;
 const MAP_GRID_ALPHA      = 0.12;  // chunk lines
 const MAP_GRID_MAJOR      = 4;     // every 4 chunks...
 const MAP_GRID_MAJOR_ALPHA = 0.3;  // ...a stronger line
@@ -4584,19 +4657,20 @@ function drawWorldMap() {
   ctx.globalAlpha = t;
 
   // Panel (class-menu style).
-  ctx.fillStyle = MAP_FILL;
-  roundRect(ctx, panelX, panelY, panelW, panelH, px(MAP_RADIUS));
-  ctx.fill();
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = Math.max(1, px(MAP_BORDER));
-  ctx.stroke();
+  // Panel like the upgrade bar and shop: dark tint, faint edge. The map square gets the white card frame.
+  ctx.fillStyle = 'rgba(5,5,5,0.92)';
+  ctx.beginPath(); ctx.roundRect(panelX, panelY, panelW, panelH, 18); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(panelX, panelY, panelW, panelH, 18); ctx.stroke();
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(mapX, mapY, side, side, 14); ctx.clip();
 
   // Biome background per chunk (draw before current chunk highlight and grid).
   for (let cx = CHUNK_MIN; cx < CHUNK_MIN + CHUNKS_PER_AXIS; cx++) {
     for (let cy = CHUNK_MIN; cy < CHUNK_MIN + CHUNKS_PER_AXIS; cy++) {
       const biome = getBiomeForChunk(cx, cy);
       if (biome.mapColor && biome.mapColor !== '#000000') {
-        ctx.fillStyle = biome.mapColor;
+        ctx.fillStyle = biome.id === 'ember' ? 'rgba(151,30,30,0.45)' : biome.id === 'frost' ? 'rgba(60,87,135,0.5)' : biome.mapColor;
         ctx.fillRect(Math.round(cellX(cx)), Math.round(cellY(cy)), Math.ceil(cell), Math.ceil(cell));
       }
     }
@@ -4613,7 +4687,7 @@ function drawWorldMap() {
   ctx.lineWidth = 1;
   for (let i = 0; i <= CHUNKS_PER_AXIS; i++) {
     const major = (i + CHUNK_MIN) % MAP_GRID_MAJOR === 0;
-    ctx.strokeStyle = `rgba(255,255,255,${major ? MAP_GRID_MAJOR_ALPHA : MAP_GRID_ALPHA})`;
+    ctx.strokeStyle = `rgba(255,255,255,${major ? 0.12 : 0.04})`;
     const gx = Math.round(mapX + i * cell) + 0.5, gy = Math.round(mapY + i * cell) + 0.5;
     ctx.beginPath();
     ctx.moveTo(gx, mapY); ctx.lineTo(gx, mapY + side);
@@ -4621,24 +4695,18 @@ function drawWorldMap() {
     ctx.stroke();
   }
 
-  // Origin (0, 0): a white cross with a small square at the center.
-  const ox = Math.round(toMapX(0)), oy = Math.round(toMapY(0)), oa = Math.max(6, px(12));
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = Math.max(1, px(2));
-  ctx.beginPath();
-  ctx.moveTo(ox - oa, oy); ctx.lineTo(ox + oa, oy);
-  ctx.moveTo(ox, oy - oa); ctx.lineTo(ox, oy + oa);
-  ctx.stroke();
-  ctx.fillStyle = '#ffffff';
-  const os = Math.max(3, px(6));
-  ctx.fillRect(ox - os / 2, oy - os / 2, os, os);
+  // Origin (0, 0): a small ring.
+  const ox = Math.round(toMapX(0)), oy = Math.round(toMapY(0));
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(ox, oy, Math.max(4, px(7)), 0, Math.PI * 2); ctx.stroke();
 
   // Rocks the client currently knows about (in view range; same data the game draws), live.
   // White dots sized by rock radius; XP rocks on top as outlined, pulsing accent-color rhombi (2×).
   const mapScale = side / WORLD_W;
-  ctx.fillStyle = '#ffffff';
   for (const rock of serverRocks) {
     if (rock.k === 'xp') continue;
+    ctx.fillStyle = (rock.texturePath || '').startsWith('goldrocks') ? '#f0b33a' : 'rgba(255,255,255,0.85)';
     ctx.beginPath();
     ctx.arc(toMapX(rock.x), toMapY(rock.y), Math.max(MAP_ROCK_MIN_R, rock.r * mapScale), 0, Math.PI * 2);
     ctx.fill();
@@ -4647,6 +4715,12 @@ function drawWorldMap() {
     if (rock.k !== 'xp') continue;
     drawXpRockMarker(toMapX(rock.x), toMapY(rock.y), 2 * Math.max(MAP_ROCK_MIN_R, rock.r * mapScale),
       rockAccentCache.get(rock.texturePath) || XP_PARTICLE_FALLBACK);
+  }
+
+  for (const [, p] of remotePlayers) { // other players (dots) and pirates (rings) in view range
+    if (p.dead) continue;
+    ctx.beginPath(); ctx.arc(toMapX(p.x), toMapY(p.y), p.pirate ? 3 : 4, 0, Math.PI * 2);
+    if (p.pirate) { ctx.strokeStyle = p.color; ctx.lineWidth = 1.5; ctx.stroke(); } else { ctx.fillStyle = p.color; ctx.fill(); }
   }
 
   // Death point (same rule as the minimap marker).
@@ -4674,30 +4748,38 @@ function drawWorldMap() {
     ctx.lineTo(-L * 0.15, 0);
     ctx.lineTo(-L * 0.4, -L * 0.4);
     ctx.closePath();
+    ctx.strokeStyle = '#050505'; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.stroke();
     ctx.fillStyle = localPlayer.color || '#ffffff';
     ctx.fill();
     ctx.restore();
   }
+  ctx.restore(); // map clip
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(mapX - 1.5, mapY - 1.5, side + 3, side + 3, 15); ctx.stroke();
 
-  // Header: title left, current chunk + coordinates right (lowercase).
+  // Header: title and the biome you're in; key hints on the right (no coordinates).
+  const hy = panelY + px(MAP_HEADER) / 2;
   ctx.fillStyle = '#ffffff';
-  ctx.textBaseline = 'alphabetic';
-  ctx.font = `${px(MAP_TITLE_FONT_PX)}px "Pixelify Sans"`;
+  ctx.textBaseline = 'middle';
+  ctx.font = `${px(22)}px "Pixelify Sans"`;
   ctx.textAlign = 'left';
-  ctx.fillText('map', mapX, panelY + px(MAP_HEADER) - px(12));
-  ctx.font = `${px(MAP_INFO_FONT_PX)}px "Pixelify Sans"`;
-  ctx.textAlign = 'right';
-  ctx.fillText(`chunk ${cur.cx}, ${cur.cy}  ·  x ${Math.round(localPlayer.x)}  y ${Math.round(localPlayer.y)}`,
-    mapX + side, panelY + px(MAP_HEADER) - px(14));
+  ctx.fillText('map', mapX, hy);
+  const tw0 = ctx.measureText('map').width;
+  const here = getBiomeForChunk(cur.cx, cur.cy);
+  ctx.font = `${px(13)}px "Pixelify Sans"`;
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.fillText(`${(here.name || here.id || '').toLowerCase()} · chunk ${cur.cx}, ${cur.cy}`, mapX + tw0 + px(12), hy + 1);
+  const kw = drawKeyHint('Esc', 'close', mapX + side, hy, 'right', 12);
+  drawKeyHint('M', 'minimap', mapX + side - kw - 14, hy, 'right', 12);
 
   // Hovered chunk: outline + tooltip with chunk coords and world range.
   if (worldMap.open && mouseX >= mapX && mouseX < mapX + side && mouseY >= mapY && mouseY < mapY + side) {
     const hcx = Math.floor((mouseX - mapX) / cell) + CHUNK_MIN;
     const hcy = Math.floor((mouseY - mapY) / cell) + CHUNK_MIN;
     const b = chunkBounds(hcx, hcy);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = Math.max(1, px(2));
-    ctx.strokeRect(Math.round(cellX(hcx)) + 0.5, Math.round(cellY(hcy)) + 0.5, Math.round(cell), Math.round(cell));
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(Math.round(cellX(hcx)) + 1, Math.round(cellY(hcy)) + 1, Math.round(cell) - 2, Math.round(cell) - 2, 3); ctx.stroke();
 
     const lines = [`chunk ${hcx}, ${hcy}`, `x ${b.x0}…${b.x1}  y ${b.y0}…${b.y1}`];
     const hoverBiome = getBiomeForChunk(hcx, hcy);
@@ -4708,11 +4790,10 @@ function drawWorldMap() {
     let tx = Math.round(mouseX + px(16)), ty = Math.round(mouseY + px(16));
     if (tx + tw > canvas.width) tx = Math.round(mouseX - px(16) - tw);
     if (ty + th > canvas.height) ty = Math.round(mouseY - px(16) - th);
-    ctx.fillStyle = 'rgba(0,0,0,0.8)';
-    roundRect(ctx, tx, ty, tw, th, px(8));
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = Math.max(1, px(2));
+    ctx.fillStyle = '#050505';
+    ctx.beginPath(); ctx.roundRect(tx, ty, tw, th, 10); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'left';
