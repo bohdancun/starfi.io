@@ -221,7 +221,7 @@ const SHIP_TYPES = {
 // Player ships are drawn and collide 1.75× smaller than before, so rocks read 1.75× bigger next to them
 // (pirates keep their size relative to rocks). Player firepower is cut 40%: damage and bullet speed;
 // bullet life is stretched by the same factor so range stays the same.
-const PLAYER_SIZE_SCALE = 1 / 1.75;
+const PLAYER_SIZE_SCALE = 1; // size change reverted (was 1 / 1.75); kept as a knob
 const PLAYER_DAMAGE_MULT = 0.6;
 const PLAYER_BULLET_SPEED_MULT = 0.6;
 for (const t of Object.values(SHIP_TYPES)) t.r = Math.round(t.r * PLAYER_SIZE_SCALE * 10) / 10;
@@ -805,7 +805,7 @@ const DRONE_TYPES = {
 // Balance and size pass: every drone 30% weaker from tier 1 (damage and bullet speed; range kept by longer
 // bullet life), and drawn/colliding smaller to match the smaller player ships.
 const DRONE_POWER_MULT = 0.7;
-const DRONE_SIZE_MULT = 20 / 30;
+const DRONE_SIZE_MULT = 1; // size change reverted (was 20 / 30)
 for (const d of Object.values(DRONE_TYPES)) {
   if (d.damage) d.damage = d.damage.map(v => Math.round(v * DRONE_POWER_MULT * 10) / 10);
   if (d.bulletSpeed) d.bulletSpeed = Math.round(d.bulletSpeed * DRONE_POWER_MULT);
@@ -3197,7 +3197,7 @@ function updateDrones(p, wantFire) {
     const k = nth.get(d), kc = count[d.type];
     const anc = droneAnchor(p, d);
     const slotA = p.angle + Math.PI + (idx - (n - 1) / 2) * 0.8;
-    const idle = d.hold ? anc : { x: wrapX(p.x + Math.cos(slotA) * 44), y: wrapY(p.y + Math.sin(slotA) * 44) };
+    const idle = d.hold ? anc : { x: wrapX(p.x + Math.cos(slotA) * 64), y: wrapY(p.y + Math.sin(slotA) * 64) };
 
     if (d.type === 'mining') {
       const rock = nearestRock(anc.x, anc.y, def.range);
@@ -3221,7 +3221,7 @@ function updateDrones(p, wantFire) {
     } else if (d.type === 'attack') {
       const q = nearestEnemy(p, anc.x, anc.y, def.range);
       const sa = p.angle + 2.0 + k * 0.6;
-      const side = d.hold ? anc : { x: wrapX(p.x + Math.cos(sa) * 42), y: wrapY(p.y + Math.sin(sa) * 42) };
+      const side = d.hold ? anc : { x: wrapX(p.x + Math.cos(sa) * 62), y: wrapY(p.y + Math.sin(sa) * 62) };
       droneSteer(d, def, side.x, side.y, def.speed);
       const a = q ? leadAngle(d, q, def.bulletSpeed) : wantFire ? aim : null;
       faceToward(d, a ?? p.angle);
@@ -3249,7 +3249,7 @@ function updateDrones(p, wantFire) {
       } else {
         const q = nearestEnemy(p, anc.x, anc.y, def.range);
         const sa = p.angle - 2.0 - k * 0.6;
-        const side = d.hold ? anc : { x: wrapX(p.x + Math.cos(sa) * 42), y: wrapY(p.y + Math.sin(sa) * 42) };
+        const side = d.hold ? anc : { x: wrapX(p.x + Math.cos(sa) * 62), y: wrapY(p.y + Math.sin(sa) * 62) };
         droneSteer(d, def, side.x, side.y, def.speed);
         const a = q ? Math.atan2(torusDelta(q.y, d.y, WORLD_H), torusDelta(q.x, d.x, WORLD_W)) : wantFire ? aim : null;
         faceToward(d, a ?? p.angle);

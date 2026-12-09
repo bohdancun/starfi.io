@@ -549,7 +549,7 @@ let viewZoom = 1, viewW = REF_VIEW_W, viewH = REF_VIEW_H;
 const viewFactor = { value: 1, from: 1, to: 1, t: Infinity, init: false };
 
 // Zoom and view size from the window and the current (eased) view factor. Cheap; runs every frame.
-const SIGHT_MULT = 0.5; // half the sight distance of before: everything on screen is twice as big
+const SIGHT_MULT = 1; // sight distance multiplier (the 0.5 zoom-in was reverted)
 function computeView() {
   const f = viewFactor.value * SIGHT_MULT;
   let z = Math.min(canvas.width / (REF_VIEW_W * f), canvas.height / (REF_VIEW_H * f));
@@ -3891,7 +3891,7 @@ const droneHitBoxes = [];      // [{x, y, w, h, id, kind: 'buy'|'upgrade'|'mode'
 const droneBeams = [];         // laser beams { x, y, a, len, c, life, t0 }
 const droneRender = new Map(); // `${owner}:${uid}` → { x, y, a, seen } smoothed draw position
 let hudPanelBottom = 260;
-const DRONE_DRAW = 20; // matches the smaller player ships
+const DRONE_DRAW = 30;
 
 const droneSend = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
 const sendDroneBuy = type => droneSend({ type: 'buyDrone', id: type });
@@ -3987,7 +3987,7 @@ function drawDrones(camX, camY) {
         ctx.lineWidth = 2; ctx.setLineDash([10, 8]);
         ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(r.a) * 760, sy + Math.sin(r.a) * 760); ctx.stroke();
         ctx.setLineDash([]); ctx.globalAlpha = 0.9; ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.arc(sx, sy, 15 + 3 * Math.sin(now / 70), 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(sx, sy, 22 + 4 * Math.sin(now / 70), 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
       }
       drawDroneSprite(type, sx, sy, r.a, DRONE_DRAW);
@@ -4285,7 +4285,7 @@ function drawWorld() {
     const rs = respawnDrawState(myId);
     drawShip(cx, cy, localPlayer.angle, localPlayer.color, localPlayer.shipType, hitFlashPlayers.has(myId), rs.scale, rs.white, rs.alpha);
     // Own health/XP live in the top-left panel now; the name stays over the ship.
-    drawNickname(cx, cy - pr - 6, localPlayer.nickname || 'Player');
+    drawNickname(cx, cy - pr - 12, localPlayer.nickname || 'Player');
   });
 
   safeLayer('fxTop', () => drawFx(camX, camY, 'top')); // muzzle flashes and level text: above ships, below the HUD
