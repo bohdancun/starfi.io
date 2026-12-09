@@ -90,10 +90,9 @@ const SHIP_TYPES = {
     damageMult: 1.0,
     viewFactor: 0.736,  // 0.92 × 0.8
     sendRange: 1600,
-    // Same muzzles as before the refactor: 16.875 world units either side of center, on the center line.
+    // One central gun at the nose.
     guns: [
-      { x: 28,  y: 64, bullet: 'basic', cooldownMult: 1, damageMult: 1, speedMult: 1 },
-      { x: 100, y: 64, bullet: 'basic', cooldownMult: 1, damageMult: 1, speedMult: 1 },
+      { x: 64, y: 20, bullet: 'basic', cooldownMult: 1, damageMult: 1, speedMult: 1 },
     ],
     // Engine trail emitters (visual only), texture pixels like guns.
     engines: [{ x: 64, y: 128 }],
@@ -1754,6 +1753,7 @@ wss.on('connection', (ws, req) => {
     bulletTypes: BULLET_TYPES,
     droneTypes: DRONE_TYPES_CLIENT, droneOrder: DRONE_ORDER, droneKeys: DRONE_KEYS, droneSlots: DRONE_SLOTS,
     shipTextureScale: SHIP_TEXTURE_SCALE,
+    playerSizeScale: PLAYER_SIZE_SCALE,
     gems: nearby(gemIndex, player.x, player.y, sendRange(player)).map(g => ({ id: g.id, x: g.x, y: g.y, r: g.r, v: g.value, tex: g.tex, rot: g.rot })),
     xpDrops: nearby(xpIndex, player.x, player.y, sendRange(player)).map(x => ({ id: x.id, x: x.x, y: x.y, r: x.r, v: x.value, tex: x.tex, rot: x.rot })),
     pickupTextures: PICKUP_TEXTURES_CLIENT,
@@ -2042,7 +2042,8 @@ function updateBullets() {
     bulletIndex.update(b);
 
     let hit = false;
-    const bRadius = (BULLET_TYPES[b.type] || BULLET_TYPES.basic).r;
+    // Player (and drone) bullets are as much smaller as player ships; pirate bullets keep their size.
+    const bRadius = (BULLET_TYPES[b.type] || BULLET_TYPES.basic).r * (b.ownerPirate ? 1 : PLAYER_SIZE_SCALE);
     const segLen = Math.hypot(b.vx, b.vy) * DT;
 
     // Swept test: segment from last tick's position to this one, against the exact silhouette of

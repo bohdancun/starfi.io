@@ -41,6 +41,7 @@ function texImg(path) {
 // Ship and bullet types from 'init'. The fallback only covers the moment before init arrives.
 let shipTypes = { basic: { name: 'Basic', texture: 'ships/basic_ship/shipbasic1.svg', r: 30 } };
 let bulletTypes = { basic: { texture: 'ships/sniper/basicbullet.svg', r: 3 } };
+let playerSizeScale = 1;        // player ships and their bullets are drawn this much smaller (server PLAYER_SIZE_SCALE)
 let shipTextureScale = 60 / 128; // world units per texture pixel, same for every ship
 function shipType(id) { return shipTypes[id] || shipTypes.basic; }
 
@@ -548,8 +549,9 @@ let viewZoom = 1, viewW = REF_VIEW_W, viewH = REF_VIEW_H;
 const viewFactor = { value: 1, from: 1, to: 1, t: Infinity, init: false };
 
 // Zoom and view size from the window and the current (eased) view factor. Cheap; runs every frame.
+const SIGHT_MULT = 0.5; // half the sight distance of before: everything on screen is twice as big
 function computeView() {
-  const f = viewFactor.value;
+  const f = viewFactor.value * SIGHT_MULT;
   let z = Math.min(canvas.width / (REF_VIEW_W * f), canvas.height / (REF_VIEW_H * f));
   const halfDiag = Math.hypot(canvas.width, canvas.height) / (2 * z);
   const cap = MAX_VIEW_HALF_DIAG * f;
@@ -995,6 +997,7 @@ function handleMessage(event) {
       for (const d of Object.values(droneTypes)) texImg(d.texture);
     }
     if (msg.shipTextureScale) shipTextureScale = msg.shipTextureScale;
+    if (msg.playerSizeScale) playerSizeScale = msg.playerSizeScale;
     if (msg.pickupTextures) {
       pickupTextures = msg.pickupTextures;
       for (const denoms of Object.values(pickupTextures)) // warm the texture cache
@@ -2823,7 +2826,10 @@ function drawBullets(camX, camY) {
     const sx = viewW  / 2 + dx;
     const sy = viewH / 2 + dy;
 
-    const { img, ready, bw, bh } = getBulletAsset(b.t);
+    const asset = getBulletAsset(b.t);
+    const { img, ready } = asset;
+    const small = b.ownerId === myId || !remotePlayers.get(b.ownerId)?.pirate; // player bullets: smaller like the ships
+    const bw = asset.bw * (small ? playerSizeScale : 1), bh = asset.bh * (small ? playerSizeScale : 1);
     if (ready) {
       const color = b.ownerId === myId
         ? localPlayer.color
@@ -2921,7 +2927,7 @@ function drawHitDebug(camX, camY) {
 }
 
 function drawNickname(centerX, aboveY, name) {
-  ctx.font = '12px "Pixelify Sans"';
+  ctx.font = `${12 * SIGHT_MULT}px "Pixelify Sans"`; // world space: same size on screen as before the 2× zoom
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -4279,7 +4285,7 @@ function drawWorld() {
     const rs = respawnDrawState(myId);
     drawShip(cx, cy, localPlayer.angle, localPlayer.color, localPlayer.shipType, hitFlashPlayers.has(myId), rs.scale, rs.white, rs.alpha);
     // Own health/XP live in the top-left panel now; the name stays over the ship.
-    drawNickname(cx, cy - pr - 12, localPlayer.nickname || 'Player');
+    drawNickname(cx, cy - pr - 6, localPlayer.nickname || 'Player');
   });
 
   safeLayer('fxTop', () => drawFx(camX, camY, 'top')); // muzzle flashes and level text: above ships, below the HUD
