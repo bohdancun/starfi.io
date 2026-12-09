@@ -9,6 +9,14 @@
 export const CLASS_TREE = [
   { id: 'twink',  name: 'twink',  fromClass: 'basic', level: 15, icon: 'interface/classes/twinkicon_art.svg',  hint: '2 short guns + 2 fast long-range guns' },
   { id: 'sniper', name: 'sniper', fromClass: 'basic', level: 15, icon: 'interface/classes/snipericon_art.svg', hint: '2 basic guns + 1 heavy long-range shot' },
+  // Tier 3 (level 30). Burst is open to both branches, so it appears under each.
+  { id: 'scatter', name: 'scatter', fromClass: 'twink',  level: 30, icon: 'interface/classes/scattericon_art.svg', hint: 'wide spray of weak pellets' },
+  { id: 'gatling', name: 'gatling', fromClass: 'twink',  level: 30, icon: 'interface/classes/gatlingicon_art.svg', hint: 'fast stream, low damage per bullet' },
+  { id: 'trapper', name: 'trapper', fromClass: 'twink',  level: 30, icon: 'interface/classes/trappericon_art.svg', hint: 'drops heavy mines behind you' },
+  { id: 'burst',   name: 'burst',   fromClass: 'twink',  level: 30, icon: 'interface/classes/bursticon_art.svg',   hint: '3 precise shots at once' },
+  { id: 'railgun', name: 'railgun', fromClass: 'sniper', level: 30, icon: 'interface/classes/railgunicon_art.svg', hint: '1 huge piercing-fast shot, long reload' },
+  { id: 'laser',   name: 'laser',   fromClass: 'sniper', level: 30, icon: 'interface/classes/lasericon_art.svg',   hint: 'steady beam, long range' },
+  { id: 'burst',   name: 'burst',   fromClass: 'sniper', level: 30, icon: 'interface/classes/bursticon_art.svg',   hint: '3 precise shots at once' },
 ];
 
 // Classes a player of `fromClass` at `level` may switch to, in tree order.

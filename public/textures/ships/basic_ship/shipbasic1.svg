@@ -1,4 +1,1 @@
-<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M0 80L0 64V48L16 32V16L28 20L32 16L48 0L64 8L80 0L96 16L100 20L112 16V24V32L128 48V64V80L104 128H96H88L96 112V96L80 88L64 96L48 88L32 96V112L40 128H24L16 112L8 96L0 80Z" fill="white"/>
-<path d="M32 32L48 16L64 24L80 16L96 32V40H104L112 48L80 56V72L64 80L48 72V56L16 48L24 40H32V32Z" fill="black"/>
-</svg>
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg"><g transform="translate(0 0)"><path d="M57.8 24.8L60.3 20L62.8 17.7L65.2 17.7L67.7 20L70.2 24.8L99.8 95.2L101.4 100.3L101.4 103.7L99.7 105.4L96.3 105.4L91.3 103.7L78.7 98.3L72.8 96.3L66.9 95.3L61.1 95.3L55.2 96.3L49.3 98.3L36.7 103.7L31.7 105.4L28.3 105.4L26.6 103.7L26.6 100.3L28.2 95.2Z" fill="#fff" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><path d="M64 38 L64 74 M50 92 L64 84 L78 92" stroke="#000" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g></svg>

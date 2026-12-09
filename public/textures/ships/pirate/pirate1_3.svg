@@ -1,11 +1,1 @@
-<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
-<g clip-path="url(#clip0_161_2396)">
-<path d="M32 56H40V40L44 24L46 16H56L64 24L72 8V0L80 8L88 40V56H96L104 64V72L128 96V128L104 104L96 112L80 104L64 96L48 104L32 112L24 104L0 128V96L8 104L16 96V80L24 72V64L32 56Z" fill="white"/>
-<path d="M56 40L64 32L72 40L80 48V64L64 48L48 64V48L56 40Z" fill="black"/>
-</g>
-<defs>
-<clipPath id="clip0_161_2396">
-<rect width="128" height="128" fill="white"/>
-</clipPath>
-</defs>
-</svg>
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg"><g transform="translate(0 0)"><path d="M20.7 44L21 38.7L22.3 34.1L24.7 30.2L28.2 26.9L32.7 24.2L51.3 15.8L56.4 13.9L61.5 13L66.5 13L71.6 13.9L76.7 15.8L95.3 24.2L99.8 26.9L103.3 30.2L105.7 34.1L107 38.7L107.3 44L104.7 92L104 96.9L102.2 100.2L99.4 102L95.7 102.2L91 101L91 101L86 99.5L81.6 99.1L77.6 99.7L74 101.3L71 104L71 104L68.2 106.6L65.4 107.8L62.6 107.8L59.8 106.6L57 104L57 104L54 101.3L50.4 99.7L46.4 99.1L42 99.5L37 101L37 101L32.3 102.2L28.6 102L25.8 100.2L24 96.9L23.3 92Z" fill="#fff" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><path d="M44 44 Q64 34 84 44 M64 58 L64 80" stroke="#000" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g></svg>
