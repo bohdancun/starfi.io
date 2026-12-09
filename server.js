@@ -163,6 +163,60 @@ const SHIP_TYPES = {
     ],
     engines: [{ x: 52, y: 144 }, { x: 76, y: 144 }],
   },
+
+  // --- Tier 3 (level 30), see shared/classes.js. First-pass balance; tune freely. ---
+  // Shared base: twink-like hull stats; each class then overrides what makes it different.
+  scatter: {
+    name: 'Scatter', texture: 'ships/scatter/scatter.svg', r: 32, maxHp: 140, regenRate: 6, regenDelay: 2.0,
+    fireCooldown: 0.25, bulletSpeed: 560, bulletDamage: 10, maxSpeed: 600, accel: 950, fwdDrag: 0.8, latDrag: 7.0, turnSpeed: 3.1,
+    bodyDamageScale: 1.2, collisionShieldFrac: 0.10, collisionPunchMult: 1.0, damageMult: 0.32, viewFactor: 0.8, sendRange: 1600,
+    // 5 pellets in a fan from the nose; slow, inaccurate, weak each, brutal up close.
+    guns: [-26, -13, 0, 13, 26].map(dir => ({ x: 64, y: 40, dir, bullet: 'scatter', cooldownMult: 1.8, damageMult: 1, speedMult: 1 })),
+    engines: [{ x: 50, y: 112 }, { x: 78, y: 112 }],
+  },
+  gatling: {
+    name: 'Gatling', texture: 'ships/gatling/gatling.svg', r: 30, maxHp: 120, regenRate: 6, regenDelay: 2.0,
+    fireCooldown: 0.25, bulletSpeed: 820, bulletDamage: 10, maxSpeed: 620, accel: 1000, fwdDrag: 0.8, latDrag: 7.0, turnSpeed: 3.2,
+    bodyDamageScale: 1.1, collisionShieldFrac: 0.08, collisionPunchMult: 1.0, damageMult: 0.22, viewFactor: 0.8, sendRange: 1600,
+    // 3 rotary barrels, very short cooldown: a stream of light bullets.
+    guns: [56, 64, 72].map(x => ({ x, y: 14, bullet: 'gatling', cooldownMult: 0.42, damageMult: 1, speedMult: 1 })),
+    engines: [{ x: 42, y: 112 }, { x: 86, y: 112 }],
+  },
+  trapper: {
+    name: 'Trapper', texture: 'ships/trapper/trapper.svg', r: 30, maxHp: 150, regenRate: 7, regenDelay: 2.0,
+    fireCooldown: 0.25, bulletSpeed: 700, bulletDamage: 10, maxSpeed: 640, accel: 1050, fwdDrag: 0.8, latDrag: 7.0, turnSpeed: 3.3,
+    bodyDamageScale: 1.2, collisionShieldFrac: 0.12, collisionPunchMult: 1.0, damageMult: 0.5, viewFactor: 0.8, sendRange: 1600,
+    // A light front gun plus a mine dropped behind: mines barely move and last several seconds.
+    guns: [
+      { x: 64, y: 14,  bullet: 'basic', cooldownMult: 1.2, damageMult: 0.6, speedMult: 1.2 },
+      { x: 64, y: 112, dir: 180, bullet: 'mine', cooldownMult: 5, damageMult: 7, speedMult: 0.08 },
+    ],
+    engines: [{ x: 48, y: 112 }, { x: 80, y: 112 }],
+  },
+  burst: {
+    name: 'Burst', texture: 'ships/burst/burst.svg', r: 30, maxHp: 120, regenRate: 6, regenDelay: 2.0,
+    fireCooldown: 0.25, bulletSpeed: 900, bulletDamage: 10, maxSpeed: 620, accel: 950, fwdDrag: 0.8, latDrag: 7.0, turnSpeed: 3.0,
+    bodyDamageScale: 1.0, collisionShieldFrac: 0.08, collisionPunchMult: 1.0, damageMult: 0.6, viewFactor: 0.9, sendRange: 1800,
+    // 3 precise shots from the three nose points at once, then a longer reload.
+    guns: [[34, 22], [64, 12], [94, 22]].map(([x, y]) => ({ x, y, bullet: 'burst', cooldownMult: 1.7, damageMult: 1, speedMult: 1.2 })),
+    engines: [{ x: 44, y: 106 }, { x: 84, y: 106 }],
+  },
+  railgun: {
+    name: 'Railgun', texture: 'ships/railgun/railgun.svg', r: 30, maxHp: 110, regenRate: 6, regenDelay: 2.0,
+    fireCooldown: 0.25, bulletSpeed: 1000, bulletDamage: 5, maxSpeed: 520, accel: 700, fwdDrag: 0.8, latDrag: 7.0, turnSpeed: 2.2,
+    bodyDamageScale: 0.8, collisionShieldFrac: 0.05, collisionPunchMult: 1.0, damageMult: 1.0, viewFactor: 1.1, sendRange: 2200,
+    // One slug from between the rails: very fast, huge damage, long reload; the ship itself is slow.
+    guns: [{ x: 64, y: 40, bullet: 'railgun', cooldownMult: 7, damageMult: 10, speedMult: 2.6 }],
+    engines: [{ x: 40, y: 112 }, { x: 88, y: 112 }],
+  },
+  laser: {
+    name: 'Laser', texture: 'ships/laser/laser.svg', r: 30, maxHp: 110, regenRate: 6, regenDelay: 2.0,
+    fireCooldown: 0.25, bulletSpeed: 1000, bulletDamage: 5, maxSpeed: 600, accel: 820, fwdDrag: 0.8, latDrag: 7.0, turnSpeed: 2.7,
+    bodyDamageScale: 0.8, collisionShieldFrac: 0.05, collisionPunchMult: 1.0, damageMult: 0.9, viewFactor: 1.0, sendRange: 2000,
+    // A rapid stream of thin, fast, precise shots from the lens: reads as a steady beam.
+    guns: [{ x: 64, y: 34, bullet: 'laser', cooldownMult: 0.25, damageMult: 0.45, speedMult: 2.2 }],
+    engines: [{ x: 44, y: 110 }, { x: 84, y: 110 }],
+  },
 };
 
 // Every ship texture is drawn at this many world units per texture pixel (60 units across 128px).
@@ -711,7 +765,44 @@ const BULLET_TYPES = {
   sniper: { texture: 'ships/sniper/sniperbullet.svg',                r: 8,        spread: 0.75 },
   short:  { texture: 'ships/prototwink/prototwinkshortbullet.svg',   r: BULLET_R, spread: 7 },
   long:   { texture: 'ships/prototwink/prototwinklongbullet.svg',    r: BULLET_R, spread: 4 },
+  // Tier 3. Optional: life (s, default BULLET_LIFE), noInherit (don't add the ship's velocity).
+  scatter: { texture: 'ships/scatter/scatterbullet.svg', r: BULLET_R * 1.5, spread: 6 },
+  gatling: { texture: 'ships/gatling/gatlingbullet.svg', r: BULLET_R, spread: 5 },
+  burst:   { texture: 'ships/burst/burstbullet.svg',     r: BULLET_R, spread: 0.8 },
+  railgun: { texture: 'ships/railgun/railgunbullet.svg', r: 10, spread: 0 },
+  laser:   { texture: 'ships/laser/laserbullet.svg',     r: BULLET_R, spread: 0.3 },
+  mine:    { texture: 'ships/trapper/mine.svg',          r: 12, spread: 0, life: 7, noInherit: true },
+  drone:   { texture: 'drones/dronebullet.svg',          r: BULLET_R, spread: 2 },
 };
+
+// --- Drones: bought with gold (B shop). Up to DRONE_SLOTS drones in any mix (e.g. 3 mining + 1 laser).
+// Each type has a tier (1–3) shared by all your drones of that type. Per session, kept through death.
+// Per-tier values are [t1, t2, t3]. Ranges are measured from the owner (or the hold point when holding).
+const DRONE_SLOTS = 4;
+const DRONE_TYPES = {
+  mining:  { name: 'mining',  color: '#f0b33a', texture: 'drones/mining.svg',  unlockLevel: 1,  price: 60,  upgrade: [90, 140],
+             hp: [60, 90, 130],  r: 14, accel: 1400, speed: 520, range: 480, fireCooldown: [0.42, 0.34, 0.26], damage: [7, 10, 14], bulletSpeed: 720,
+             desc: 'mines rocks near you; the loot drops close to your ship.' },
+  defence: { name: 'defence', color: '#55a8ff', texture: 'drones/defence.svg', unlockLevel: 1,  price: 60,  upgrade: [90, 140],
+             hp: [120, 180, 260], r: 16, accel: 2200, speed: 640, orbitR: 74, orbitSpeed: [2.0, 2.4, 2.8], blockR: [22, 26, 30],
+             desc: 'orbits you and blocks incoming bullets.' },
+  attack:  { name: 'attack',  color: '#ff5f55', texture: 'drones/attack.svg',  unlockLevel: 1,  price: 80,  upgrade: [120, 180],
+             hp: [70, 100, 140], r: 14, accel: 1600, speed: 600, range: 620, fireCooldown: [0.5, 0.4, 0.32], damage: [9, 13, 18], bulletSpeed: 820,
+             desc: 'shoots the nearest enemy, or wherever you shoot.' },
+  laser:   { name: 'laser',   color: '#b78cff', texture: 'drones/laser.svg',   unlockLevel: 20, price: 120, upgrade: [180, 260],
+             hp: [70, 100, 140], r: 14, accel: 1400, speed: 560, range: 760, fireCooldown: [2.4, 2.0, 1.6], damage: [40, 58, 80], beamLen: 760,
+             chargeTime: 0.5, beamTime: 0.4, // stop → aim (charge) → beam (stays put) → move again
+             desc: 'stops, aims, then fires a beam through everything.' },
+};
+const DRONE_ORDER = ['mining', 'defence', 'attack', 'laser'];
+const DRONE_KEYS = ['Z', 'X', 'C', 'V']; // per dock slot
+const DRONE_REBUILD_TIME = 15; // s after a drone is destroyed
+const DRONE_SELL_REFUND = 0.5; // share of the buy price returned when you delete a drone
+const DRONE_TEXTURE_SCALE = 30 / 48; // drones are drawn 30 px wide
+const DRONE_TYPES_CLIENT = Object.fromEntries(Object.entries(DRONE_TYPES).map(([id, d]) => [id,
+  { name: d.name, color: d.color, texture: d.texture, unlockLevel: d.unlockLevel, price: d.price, upgrade: d.upgrade, desc: d.desc, r: d.r,
+    beamTime: d.beamTime }]));
+
 
 resolveShipGuns();
 
@@ -1280,7 +1371,7 @@ function destroyRock(rock, hx, hy) {
   });
   // Death effects are queued, never run here: processRockDeaths() handles them after the collision loops.
   if (rock.crystals?.length) rockDeathQueue.push({ type: 'crystal', x: rock.x, y: rock.y, angle: rock.angle, crystals: rock.crystals });
-  if (rock.kind === 'explosion') rockDeathQueue.push({ type: 'explosion', x: rock.x, y: rock.y, angle: rock.angle, slots: rock.slots, biome: rock.biome });
+  if (rock.kind === 'explosion') rockDeathQueue.push({ type: 'explosion', x: rock.x, y: rock.y, angle: rock.angle, slots: rock.slots, biome: rock.biome, tex: rock.texturePath, r: rock.r });
   unlistRock(rock);
   refillRocks();
 }
@@ -1415,6 +1506,9 @@ function createPlayer(ws, id, userId = null, name = null, savedData = null, pref
     pendingClasses: null,      // class ids the player may pick right now (see offerClassChoices)
     input: { angle: 0, thrust: 0, shoot: false },
     lastFireSeq: 0, fireRequested: false, // press latch (see the 'input' handler)
+    drones: [],        // dock order (see DRONE_TYPES); at most DRONE_SLOTS
+    droneTiers: {},    // type → tier 1–3, shared by all drones of that type
+    nextDroneUid: 1,
   };
 }
 
@@ -1443,6 +1537,7 @@ function serializeOther(p) {
     hp: Math.round(p.hp), maxHp: p.maxHp, dead: p.dead, color: p.color, name: p.name || 'Player',
     shipType: p.shipType, level: p.level || 1, totalXpEarned: p.totalXpEarned || 0,
     th: !p.dead && (p.input.thrust || 0) > 0 ? 1 : 0,
+    dr: serializeDronesWorld(p),
   };
 }
 
@@ -1458,6 +1553,8 @@ function serialize(p) {
     shipType: p.shipType, upgrades: p.upgrades,
     th: !p.dead && (p.input.thrust || 0) > 0 ? 1 : 0, // thrusting (engine trail)
     name: p.name || 'Player',
+    dr: serializeDronesWorld(p),
+    drones: serializeDronesDock(p),
   };
 }
 
@@ -1531,6 +1628,7 @@ function chooseClass(p, id) {
 
 function respawnPlayer(p) {
   p.dead = false;
+  p.droneHomeOnRespawn = true;
   p.shipType = 'basic';
   p.pendingClasses = null;
   const stats = computeStats(p);
@@ -1633,6 +1731,7 @@ wss.on('connection', (ws, req) => {
     rockKinds: ROCK_KINDS_CLIENT,
     shipTypes: SHIP_TYPES_CLIENT,
     bulletTypes: BULLET_TYPES,
+    droneTypes: DRONE_TYPES_CLIENT, droneOrder: DRONE_ORDER, droneKeys: DRONE_KEYS, droneSlots: DRONE_SLOTS,
     shipTextureScale: SHIP_TEXTURE_SCALE,
     gems: nearby(gemIndex, player.x, player.y, sendRange(player)).map(g => ({ id: g.id, x: g.x, y: g.y, r: g.r, v: g.value, tex: g.tex, rot: g.rot })),
     xpDrops: nearby(xpIndex, player.x, player.y, sendRange(player)).map(x => ({ id: x.id, x: x.x, y: x.y, r: x.r, v: x.value, tex: x.tex, rot: x.rot })),
@@ -1668,6 +1767,7 @@ wss.on('connection', (ws, req) => {
       } else if (msg.type === 'cheat') {
         if (msg.code === 'hesoyam') {
           setPlayerLevel(player, Math.min(getLevel(player.totalXpEarned) + 10, MAX_LEVEL));
+          player.gemCount += 300; // and gold, to try drones
         } else if (msg.code === 'gotolvl' && DEV_CHEATS) {
           // Dev only: jump straight to the tier-1 class level.
           setPlayerLevel(player, Math.min(...CLASS_TREE.filter(c => c.fromClass === 'basic').map(c => c.level)));
@@ -1694,6 +1794,14 @@ wss.on('connection', (ws, req) => {
         player.pirateDebug = !!msg.on;
       } else if (msg.type === 'chooseClass') {
         chooseClass(player, msg.id);
+      } else if (msg.type === 'buyDrone') {
+        buyDrone(player, msg.id);
+      } else if (msg.type === 'upgradeDrone') {
+        upgradeDroneType(player, msg.id);
+      } else if (msg.type === 'droneMode') {
+        toggleDroneHold(player, msg.slot | 0);
+      } else if (msg.type === 'sellDrone') {
+        sellDrone(player, msg.slot | 0);
       }
     } catch {}
   });
@@ -1725,10 +1833,12 @@ function updatePlayers() {
     applyShipInput(p, stats);
     playerIndex.update(p);
 
+    const wantFire = p.input.shoot || p.fireRequested;
     const shipId = SHIP_TYPES[p.shipType] ? p.shipType : 'basic';
-    if (fireShipGuns(p, SHIP_TYPES, shipId, stats, p.input.shoot || p.fireRequested)) {
+    if (fireShipGuns(p, SHIP_TYPES, shipId, stats, wantFire)) {
       p.fireRequested = false; // a latched tap has produced its volley
     }
+    updateDrones(p, wantFire);
   }
 }
 
@@ -1797,13 +1907,15 @@ function fireShipGuns(p, shipTable, shipId, stats, wantFire) {
     // Spread: this bullet's own random offset, applied to its direction before the ship's velocity.
     const spread = (BULLET_TYPES[g.bullet].spread || 0) * Math.PI / 180;
     const dir = m.angle + (Math.random() * 2 - 1) * spread;
+    const bt = BULLET_TYPES[g.bullet];
+    const inherit = bt.noInherit ? 0 : 1;
     const bullet = {
       id: nextBulletId++,
       x: wrapX(m.x),
       y: wrapY(m.y),
-      vx: p.vx + Math.cos(dir) * speed,
-      vy: p.vy + Math.sin(dir) * speed,
-      life: BULLET_LIFE,
+      vx: p.vx * inherit + Math.cos(dir) * speed,
+      vy: p.vy * inherit + Math.sin(dir) * speed,
+      life: bt.life ?? BULLET_LIFE,
       ownerId: p.id,
       ownerPirate: !!p.isPirate, // no friendly fire between pirates
       damage: stats.bulletDamage * g.damageMult * (ship.damageMult ?? 1),
@@ -1943,6 +2055,8 @@ function updateBullets() {
       hit = true;
       if (rock.hp <= 0) destroyRock(rock, hx, hy);
     }
+
+    if (!hit) hit = bulletHitsDrone(b, bRadius);
 
     if (!hit) {
       for (const p of shipsNear(b.x, b.y, MAX_SHIP_R + bRadius)) {
@@ -2209,7 +2323,7 @@ function explode(d) {
     if (rock.hp <= 0) destroyRock(rock, rock.x - nx * rock.r, rock.y - ny * rock.r); // its effects join the queue
   }
   // c) Ring for clients.
-  blastQueue.push({ x: Math.round(d.x), y: Math.round(d.y) });
+  blastQueue.push({ x: Math.round(d.x), y: Math.round(d.y), tex: d.tex, r: d.r, a: Math.round((d.angle || 0) * 100) / 100 });
   // d) Particles fly out (each rolls its own range and life).
   const particles = [];
   detachPieces(d, d.slots || [], C.rotationStepDeg, (c, x0, y0, dx, dy, rot) => {
@@ -2845,10 +2959,332 @@ function serializePirate(q) {
 
 // --- main loop ---
 
+
+// ===================== Drones =====================
+const beamQueue = []; // laser drone beams for clients: { x, y, a, len, c, life }
+
+const tierOf = (p, type) => p.droneTiers[type] || 1;
+const dv = (p, d, key) => { const v = DRONE_TYPES[d.type][key]; return Array.isArray(v) ? v[tierOf(p, d.type) - 1] : v; };
+
+function buyDrone(p, type) {
+  const def = DRONE_TYPES[type];
+  if (!def || p.dead || p.drones.length >= DRONE_SLOTS || (p.level || 1) < def.unlockLevel || p.gemCount < def.price) return;
+  p.gemCount -= def.price;
+  if (!p.droneTiers[type]) p.droneTiers[type] = 1;
+  const a = Math.random() * Math.PI * 2;
+  const d = {
+    uid: p.nextDroneUid++, type, x: wrapX(p.x + Math.cos(a) * 50), y: wrapY(p.y + Math.sin(a) * 50), vx: 0, vy: 0, angle: p.angle,
+    hold: false, hx: 0, hy: 0, cooldown: 0, rebuild: 0, orbit: a, hitAt: -99,
+    phase: 0, phaseT: 0, aim: 0, // laser: 0 free, 1 charging (stopped, aiming), 2 beam (stopped)
+  };
+  d.hp = dv(p, d, 'hp');
+  p.drones.push(d);
+}
+
+// Raises the tier of a type you own; every drone of that type gets the new max hp and is repaired.
+function upgradeDroneType(p, type) {
+  const def = DRONE_TYPES[type];
+  const tier = p.droneTiers[type] || 0;
+  if (!def || p.dead || tier < 1 || tier >= 3 || !p.drones.some(d => d.type === type)) return;
+  const price = def.upgrade[tier - 1];
+  if (p.gemCount < price) return;
+  p.gemCount -= price;
+  p.droneTiers[type] = tier + 1;
+  for (const d of p.drones) if (d.type === type && d.rebuild <= 0) d.hp = dv(p, d, 'hp');
+}
+
+function sellDrone(p, slot) {
+  const d = p.drones[slot];
+  if (!d) return;
+  p.gemCount += Math.floor(DRONE_TYPES[d.type].price * DRONE_SELL_REFUND);
+  p.drones.splice(slot, 1);
+  if (d.rebuild <= 0) playerDiedQueue.push({ drone: d.type, owner: p.id, x: Math.round(d.x), y: Math.round(d.y) });
+}
+
+function toggleDroneHold(p, slot) {
+  const d = p.drones[slot];
+  if (!d || d.rebuild > 0) return;
+  d.hold = !d.hold;
+  if (d.hold) { d.hx = d.x; d.hy = d.y; }
+}
+
+const droneAnchor = (p, d) => (d.hold ? { x: d.hx, y: d.hy } : { x: p.x, y: p.y });
+function isEnemyShip(p, q) { return q !== p && !q.dead && q.id !== p.id; }
+
+function nearestEnemy(p, ax, ay, range) {
+  let best = null, bd = range;
+  for (const q of shipsNear(ax, ay, range)) {
+    if (!isEnemyShip(p, q)) continue;
+    const dd = torusDist(ax, ay, q.x, q.y);
+    if (dd < bd) { bd = dd; best = q; }
+  }
+  return best;
+}
+
+function nearestRock(ax, ay, range) {
+  let best = null, bd = Infinity;
+  for (const r of rockIndex.query(ax, ay, range)) {
+    if (r.removed) continue;
+    const dd = torusDist(ax, ay, r.x, r.y) - r.r;
+    if (dd < range && dd < bd) { bd = dd; best = r; }
+  }
+  return best;
+}
+
+// Physics: thrust toward a target with limited acceleration (inertia), soft arrival, light drag.
+function droneSteer(d, def, tx, ty, maxSpeed) {
+  const dx = torusDelta(tx, d.x, WORLD_W), dy = torusDelta(ty, d.y, WORLD_H);
+  const dist = Math.hypot(dx, dy);
+  const want = Math.min(maxSpeed, Math.sqrt(2 * def.accel * 0.6 * dist)); // brake in time to stop at the target
+  const wx = dist > 0.5 ? dx / dist * want : 0, wy = dist > 0.5 ? dy / dist * want : 0;
+  let ax = wx - d.vx, ay = wy - d.vy;
+  const am = Math.hypot(ax, ay), maxA = def.accel * DT;
+  if (am > maxA) { ax *= maxA / am; ay *= maxA / am; }
+  d.vx += ax; d.vy += ay;
+}
+
+// Stopped drone: brakes hard (laser while aiming/firing).
+function droneBrake(d, def) {
+  const sp = Math.hypot(d.vx, d.vy), dec = def.accel * 1.5 * DT;
+  if (sp <= dec) { d.vx = 0; d.vy = 0; } else { d.vx -= d.vx / sp * dec; d.vy -= d.vy / sp * dec; }
+}
+
+// Move, then resolve collisions: rocks (exact silhouettes), ships and other drones push the drone out;
+// it bounces off with some energy lost. Hard rock hits cost a little hp.
+function droneIntegrate(p, d, def) {
+  d.x = wrapX(d.x + d.vx * DT);
+  d.y = wrapY(d.y + d.vy * DT);
+  const r = def.r;
+  for (const rock of rockIndex.query(d.x, d.y, r + MAX_ROCK_BOUND_R)) {
+    if (rock.removed) continue;
+    const rx = torusDelta(d.x, rock.x, WORLD_W), ry = torusDelta(d.y, rock.y, WORLD_H);
+    if (Math.hypot(rx, ry) > rock.boundR + r) continue;
+    for (const poly of rock.polys) {
+      const c = circleVsPolygon(rx, ry, r, poly);
+      if (!c) continue;
+      d.x = wrapX(d.x + c.nx * c.depth); d.y = wrapY(d.y + c.ny * c.depth);
+      const rvx = d.vx - (rock.vx || 0), rvy = d.vy - (rock.vy || 0);
+      const vn = rvx * c.nx + rvy * c.ny;
+      if (vn < 0) {
+        d.vx -= 1.5 * vn * c.nx; d.vy -= 1.5 * vn * c.ny; // restitution 0.5
+        if (-vn > 260) damageDrone(p, d, (-vn - 260) * 0.05, d.x, d.y);
+      }
+    }
+  }
+  for (const q of shipsNear(d.x, d.y, r + MAX_SHIP_R)) {
+    if (q.dead) continue;
+    const qx = torusDelta(d.x, q.x, WORLD_W), qy = torusDelta(d.y, q.y, WORLD_H);
+    const dist = Math.hypot(qx, qy), min = r + shipR(q);
+    if (dist >= min || dist < 1e-6) continue;
+    const nx = qx / dist, ny = qy / dist;
+    d.x = wrapX(d.x + nx * (min - dist)); d.y = wrapY(d.y + ny * (min - dist));
+    const vn = (d.vx - q.vx) * nx + (d.vy - q.vy) * ny;
+    if (vn < 0) { d.vx -= 1.5 * vn * nx; d.vy -= 1.5 * vn * ny; }
+  }
+}
+
+// Drone ↔ drone: every pair near each other (any owners) is pushed apart equally.
+function separateDrones() {
+  const all = [];
+  for (const [, p] of players) if (!p.dead) for (const d of p.drones) if (d.rebuild <= 0) all.push(d);
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+    const a = all[i], b = all[j];
+    const dx = torusDelta(b.x, a.x, WORLD_W), dy = torusDelta(b.y, a.y, WORLD_H);
+    const dist = Math.hypot(dx, dy), min = DRONE_TYPES[a.type].r + DRONE_TYPES[b.type].r;
+    if (dist >= min) continue;
+    const nx = dist > 1e-6 ? dx / dist : 1, ny = dist > 1e-6 ? dy / dist : 0, push = (min - dist) / 2;
+    a.x = wrapX(a.x - nx * push); a.y = wrapY(a.y - ny * push);
+    b.x = wrapX(b.x + nx * push); b.y = wrapY(b.y + ny * push);
+    const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+    if (vn < 0) { a.vx += vn * nx * 0.75; a.vy += vn * ny * 0.75; b.vx -= vn * nx * 0.75; b.vy -= vn * ny * 0.75; }
+  }
+}
+
+function faceToward(d, a, rate = 10) { d.angle += shortestAngleDelta(d.angle, a) * Math.min(1, rate * DT); }
+
+function droneShoot(p, d, dir, speed, damage) {
+  const spread = (BULLET_TYPES.drone.spread || 0) * Math.PI / 180;
+  const a = dir + (Math.random() * 2 - 1) * spread;
+  const b = {
+    id: nextBulletId++, x: wrapX(d.x + Math.cos(dir) * 14), y: wrapY(d.y + Math.sin(dir) * 14),
+    vx: d.vx * 0.5 + Math.cos(a) * speed, vy: d.vy * 0.5 + Math.sin(a) * speed,
+    life: BULLET_LIFE, ownerId: p.id, ownerPirate: false, damage, type: 'drone', gun: -1,
+  };
+  bullets.push(b);
+  bulletIndex.insert(b);
+}
+
+function leadAngle(d, q, speed) {
+  const dx = torusDelta(q.x, d.x, WORLD_W), dy = torusDelta(q.y, d.y, WORLD_H);
+  const t = Math.hypot(dx, dy) / speed;
+  return Math.atan2(dy + (q.vy || 0) * t, dx + (q.vx || 0) * t);
+}
+
+// Piercing beam from the (stopped) drone: damages every rock and enemy ship whose body the line crosses.
+function fireBeam(p, d, a, len, damage, life) {
+  const x0 = d.x, y0 = d.y, ex = Math.cos(a) * len, ey = Math.sin(a) * len;
+  const mx = wrapX(x0 + ex / 2), my = wrapY(y0 + ey / 2);
+  for (const rock of rockIndex.query(mx, my, len / 2 + MAX_ROCK_BOUND_R)) {
+    if (rock.removed) continue;
+    const rx = torusDelta(rock.x, x0, WORLD_W), ry = torusDelta(rock.y, y0, WORLD_H);
+    const t = Math.max(0, Math.min(1, (rx * ex + ry * ey) / (len * len)));
+    const cx = ex * t, cy = ey * t;
+    if (Math.hypot(rx - cx, ry - cy) > rock.r * 0.9) continue;
+    const hx = wrapX(x0 + cx), hy = wrapY(y0 + cy);
+    queueHit(hx, hy, 'rock', rock.id, Math.cos(a) * 800, Math.sin(a) * 800, 'laser');
+    rock.hp -= damage;
+    if (rock.hp <= 0) destroyRock(rock, hx, hy);
+  }
+  for (const q of shipsNear(mx, my, len / 2 + MAX_SHIP_R)) {
+    if (!isEnemyShip(p, q)) continue;
+    const qx = torusDelta(q.x, x0, WORLD_W), qy = torusDelta(q.y, y0, WORLD_H);
+    const t = Math.max(0, Math.min(1, (qx * ex + qy * ey) / (len * len)));
+    if (Math.hypot(qx - ex * t, qy - ey * t) > shipR(q)) continue;
+    const hx = wrapX(x0 + ex * t), hy = wrapY(y0 + ey * t);
+    queueHit(hx, hy, 'player', q.id, Math.cos(a) * 800, Math.sin(a) * 800, 'laser');
+    if (q.isPirate) { q.lastHitBy = p.id; q.lastHitAt = simTime(); }
+    q.hp = Math.max(0, q.hp - damage);
+    q.regenCooldown = statsOf(q).regenDelay;
+    if (q.hp <= 0) killShip(q, hx, hy);
+  }
+  beamQueue.push({ x: Math.round(x0), y: Math.round(y0), a: Math.round(a * 1000) / 1000, len: Math.round(len), c: DRONE_TYPES[d.type].color,
+                   life: Math.round(life * 1000) });
+}
+
+function updateDrones(p, wantFire) {
+  const aim = p.input.angle;
+  if (p.droneHomeOnRespawn) for (const d of p.drones) { d.x = p.x; d.y = p.y; d.vx = d.vy = 0; d.hold = false; d.phase = 0; }
+  p.droneHomeOnRespawn = false;
+  // Index of each drone among its own type, so several of a kind spread out instead of stacking.
+  const count = {}, nth = new Map();
+  for (const d of p.drones) { nth.set(d, count[d.type] || 0); count[d.type] = (count[d.type] || 0) + 1; }
+  const n = p.drones.length;
+  p.drones.forEach((d, idx) => {
+    const def = DRONE_TYPES[d.type];
+    if (d.rebuild > 0) {
+      d.rebuild -= DT;
+      if (d.rebuild <= 0) { d.rebuild = 0; d.hp = dv(p, d, 'hp'); d.x = p.x; d.y = p.y; d.vx = d.vy = 0; d.hold = false; d.phase = 0; }
+      return;
+    }
+    d.cooldown = Math.max(0, d.cooldown - DT);
+    const k = nth.get(d), kc = count[d.type];
+    const anc = droneAnchor(p, d);
+    const slotA = p.angle + Math.PI + (idx - (n - 1) / 2) * 0.8;
+    const idle = d.hold ? anc : { x: wrapX(p.x + Math.cos(slotA) * 64), y: wrapY(p.y + Math.sin(slotA) * 64) };
+
+    if (d.type === 'mining') {
+      const rock = nearestRock(anc.x, anc.y, def.range);
+      if (rock) {
+        const dx = torusDelta(rock.x, anc.x, WORLD_W), dy = torusDelta(rock.y, anc.y, WORLD_H);
+        // Several miners fan around the rock's near side.
+        const base = Math.atan2(-dy, -dx) + (k - (kc - 1) / 2) * 0.7;
+        const stand = rock.r + 70;
+        droneSteer(d, def, wrapX(rock.x + Math.cos(base) * stand), wrapY(rock.y + Math.sin(base) * stand), def.speed);
+        const a = Math.atan2(torusDelta(rock.y, d.y, WORLD_H), torusDelta(rock.x, d.x, WORLD_W));
+        faceToward(d, a);
+        if (d.cooldown <= 0 && torusDist(d.x, d.y, rock.x, rock.y) < stand + 120 && Math.abs(shortestAngleDelta(d.angle, a)) < 0.3) {
+          droneShoot(p, d, d.angle, def.bulletSpeed, dv(p, d, 'damage'));
+          d.cooldown = dv(p, d, 'fireCooldown');
+        }
+      } else { droneSteer(d, def, idle.x, idle.y, def.speed); faceToward(d, p.angle); }
+    } else if (d.type === 'defence') {
+      const o = (p.defOrbit = (p.defOrbit || 0) + (k === 0 ? dv(p, d, 'orbitSpeed') * DT : 0)) + k * Math.PI * 2 / kc;
+      droneSteer(d, def, wrapX(anc.x + Math.cos(o) * def.orbitR), wrapY(anc.y + Math.sin(o) * def.orbitR), def.speed * 1.6);
+      faceToward(d, o + Math.PI / 2);
+    } else if (d.type === 'attack') {
+      const q = nearestEnemy(p, anc.x, anc.y, def.range);
+      const sa = p.angle + 2.0 + k * 0.6;
+      const side = d.hold ? anc : { x: wrapX(p.x + Math.cos(sa) * 62), y: wrapY(p.y + Math.sin(sa) * 62) };
+      droneSteer(d, def, side.x, side.y, def.speed);
+      const a = q ? leadAngle(d, q, def.bulletSpeed) : wantFire ? aim : null;
+      faceToward(d, a ?? p.angle);
+      if (a !== null && d.cooldown <= 0 && Math.abs(shortestAngleDelta(d.angle, a)) < 0.35) {
+        droneShoot(p, d, d.angle, def.bulletSpeed, dv(p, d, 'damage'));
+        d.cooldown = dv(p, d, 'fireCooldown');
+      }
+    } else if (d.type === 'laser') {
+      if (d.phase === 1) { // charging: stopped, tracking the target, then fire
+        droneBrake(d, def);
+        const q = nearestEnemy(p, d.x, d.y, def.range);
+        if (q) d.aim = Math.atan2(torusDelta(q.y, d.y, WORLD_H), torusDelta(q.x, d.x, WORLD_W));
+        else if (wantFire) d.aim = aim;
+        faceToward(d, d.aim, 14);
+        d.phaseT -= DT;
+        if (d.phaseT <= 0) {
+          d.angle = d.aim;
+          fireBeam(p, d, d.aim, def.beamLen, dv(p, d, 'damage'), def.beamTime);
+          d.phase = 2; d.phaseT = def.beamTime;
+        }
+      } else if (d.phase === 2) { // beam visible: stay exactly where it started
+        d.vx = 0; d.vy = 0;
+        d.phaseT -= DT;
+        if (d.phaseT <= 0) { d.phase = 0; d.cooldown = dv(p, d, 'fireCooldown'); }
+      } else {
+        const q = nearestEnemy(p, anc.x, anc.y, def.range);
+        const sa = p.angle - 2.0 - k * 0.6;
+        const side = d.hold ? anc : { x: wrapX(p.x + Math.cos(sa) * 62), y: wrapY(p.y + Math.sin(sa) * 62) };
+        droneSteer(d, def, side.x, side.y, def.speed);
+        const a = q ? Math.atan2(torusDelta(q.y, d.y, WORLD_H), torusDelta(q.x, d.x, WORLD_W)) : wantFire ? aim : null;
+        faceToward(d, a ?? p.angle);
+        if (a !== null && d.cooldown <= 0) { d.phase = 1; d.phaseT = def.chargeTime; d.aim = a; }
+      }
+    }
+    droneIntegrate(p, d, def);
+  });
+}
+
+function damageDrone(p, d, amount, x, y) {
+  if (d.rebuild > 0) return;
+  d.hp -= amount;
+  d.hitAt = simTime();
+  if (d.hp <= 0) {
+    d.hp = 0; d.rebuild = DRONE_REBUILD_TIME; d.hold = false; d.phase = 0;
+    playerDiedQueue.push({ drone: d.type, owner: p.id, x: Math.round(x), y: Math.round(y) });
+  }
+}
+
+// A bullet from anyone but the owner hits a living drone; a defence drone blocks with a wider radius.
+function bulletHitsDrone(b, bRadius) {
+  for (const p of nearby(playerIndex, b.x, b.y, 900)) {
+    if (p.dead || p.id === b.ownerId) continue;
+    for (const d of p.drones) {
+      if (d.rebuild > 0) continue;
+      const hitR = (d.type === 'defence' ? dv(p, d, 'blockR') : DRONE_TYPES[d.type].r) + bRadius;
+      if (torusDist(b.x, b.y, d.x, d.y) > hitR) continue;
+      queueHit(b.x, b.y, 'drone', p.id, b.vx, b.vy, b.type);
+      damageDrone(p, d, b.damage * (d.type === 'defence' ? 0.5 : 1), d.x, d.y);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Everyone near sees living drones: [uid, type index, x, y, angle, hp fraction, laser phase].
+function serializeDronesWorld(p) {
+  if (p.dead) return [];
+  const out = [];
+  for (const d of p.drones) {
+    if (d.rebuild > 0) continue;
+    out.push([d.uid, DRONE_ORDER.indexOf(d.type), round1(d.x), round1(d.y), Math.round(d.angle * 100) / 100,
+              Math.round(d.hp / dv(p, d, 'hp') * 100) / 100, d.phase]);
+  }
+  return out;
+}
+
+// The owner's dock, in slot order, plus type tiers.
+function serializeDronesDock(p) {
+  return {
+    slots: p.drones.map(d => ({ uid: d.uid, type: d.type, hp: Math.round(d.hp), mhp: dv(p, d, 'hp'), hold: d.hold, rb: Math.ceil(d.rebuild),
+                                hit: simTime() - d.hitAt < 0.6 })),
+    tiers: p.droneTiers,
+  };
+}
+
 function tick() {
   physTick++;
   updateAwakeRocks();
   updatePlayers();
+  separateDrones();
   updatePirates();
   if (physTick % TICK_RATE === 0) managePirates();
   updateRocks();
@@ -2914,6 +3350,8 @@ function tick() {
     if (died.length) msg.playerDied = died;
     const blasts = blastQueue.filter(e => torusDist(p.x, p.y, e.x, e.y) < range + EXPLOSION_CONFIG.blastRadius);
     if (blasts.length) msg.blasts = blasts;
+    const beams = beamQueue.filter(e => torusDist(p.x, p.y, e.x, e.y) < range + 800);
+    if (beams.length) msg.beams = beams;
 
     // Movement stats only when they change (upgrade bought, class switched, respawn).
     const move = moveStats(p), moveKey = JSON.stringify(move);
@@ -2926,6 +3364,7 @@ function tick() {
   pickupQueue.length = 0;
   playerDiedQueue.length = 0;
   blastQueue.length = 0;
+  beamQueue.length = 0;
 }
 
 initRocks();

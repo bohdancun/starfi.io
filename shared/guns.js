@@ -20,7 +20,9 @@ export function gunMuzzle(shipTypes, shipTypeId, gunIndex, x, y, angle) {
   const gun = shipTypes[shipTypeId]?.guns?.[gunIndex];
   if (!gun) return null;
   const p = shipPoint(gun.side, gun.forward, x, y, angle);
-  return { x: p.x, y: p.y, dirX: Math.cos(angle), dirY: Math.sin(angle), angle };
+  // Optional per-gun firing direction: gun.dir degrees off the nose (+ = toward the ship's right, 180 = backward).
+  const a = angle + (gun.dir || 0) * Math.PI / 180;
+  return { x: p.x, y: p.y, dirX: Math.cos(a), dirY: Math.sin(a), angle: a };
 }
 
 // World position of engine `engineIndex` (same convention as guns: { side, forward }) or null.

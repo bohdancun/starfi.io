@@ -12,6 +12,17 @@ import { BIOMES, getBiomeForChunk, biomeWeights, smoothBiomeWeights } from '../s
 const canvas = document.getElementById("game");
 let ctx = canvas.getContext("2d"); // swapped to fadeCtx while a fading HUD group draws (drawFaded)
 
+// Pixelify Sans joins "fi"/"fl" into one glyph; a zero-width non-joiner keeps the letters apart on canvas.
+{
+  const unlig = t => (typeof t === 'string' ? t.replace(/f(?=[il])/g, 'f\u200C') : t);
+  const P = CanvasRenderingContext2D.prototype;
+  for (const fn of ['fillText', 'strokeText', 'measureText']) {
+    const orig = P[fn];
+    P[fn] = function (text, ...rest) { return orig.call(this, unlig(text), ...rest); };
+  }
+  document.fonts?.load('16px "Pixelify Sans"');
+}
+
 // Ship/bullet textures come from the server's 'init' (paths relative to /textures/), loaded lazily.
 const texImgCache = new Map(); // path → HTMLImageElement
 function texImg(path) {
@@ -836,7 +847,7 @@ let serverShards = [];  // flying particles (crystal shards, explosion particles
 const keys = new Set();
 const upgradeFlashTime = new Array(UPGRADE_DEFS_CLIENT.length).fill(-1);
 let upgradeBarHidden = true;
-let upgradeBarSlideY = 112 + 32 + 12; // ref px; starts fully hidden below the window (hiddenSlide in drawUpgradeBar)
+let upgradeBarSlideY = 112 + 30 + 32 + 12; // ref px; starts fully hidden below the window (hiddenSlide in drawUpgradeBar)
 let _prevUpgradePoints = 0;
 window.addEventListener("keydown", e => {
   const typing = document.activeElement && document.activeElement.tagName === 'INPUT';
@@ -845,13 +856,29 @@ window.addEventListener("keydown", e => {
     setMapMode((mapMode + 1) % 3);
   }
   if (e.key === 'Escape' && mapMode !== 0) setMapMode(0);
-  const upgradeIdx = parseInt(e.key) - 1;
-  if (upgradeIdx >= 0 && upgradeIdx < UPGRADE_DEFS_CLIENT.length) {
-    sendUpgrade(UPGRADE_DEFS_CLIENT[upgradeIdx].id);
-    upgradeFlashTime[upgradeIdx] = performance.now();
+  const digit = /^Digit[1-9]$/.test(e.code) ? Number(e.code.slice(5)) - 1 : -1;
+  // A letter that continues a cheat being typed (e.g. the "v" of "gotolvl") is not a drone key.
+  const typed = cheatBuffer + e.key.toLowerCase();
+  const cheatTail = CHEATS.some(code => { for (let n = code.length; n >= 3; n--) if (typed.endsWith(code.slice(0, n))) return true; return false; });
+  if (!typing && droneShopOpen && digit >= 0 && digit < droneOrder.length) {
+    // Shop open: 1–4 buys one more drone of that type, Shift+1–4 upgrades the type.
+    if (e.shiftKey) sendDroneUpgrade(droneOrder[digit]); else sendDroneBuy(droneOrder[digit]);
+    droneFlashTime[digit] = performance.now();
+  } else if (!typing && digit >= 0 && digit < UPGRADE_DEFS_CLIENT.length) {
+    sendUpgrade(UPGRADE_DEFS_CLIENT[digit].id);
+    upgradeFlashTime[digit] = performance.now();
   }
-  if (e.key === 'u' || e.key === 'U') {
+  if (!typing && (e.key === 'u' || e.key === 'U')) {
     upgradeBarHidden = !upgradeBarHidden;
+    if (!upgradeBarHidden) droneShopOpen = false; // one bottom panel at a time
+  }
+  if (!typing && !e.repeat && (e.key === 'b' || e.key === 'B')) {
+    droneShopOpen = !droneShopOpen;
+    if (droneShopOpen) upgradeBarHidden = true;
+  }
+  if (!typing && !e.repeat && !cheatTail) {
+    const slot = droneKeys.indexOf(e.key.toUpperCase()); // Z X C V = dock slots 1–4: follow / hold
+    if (slot >= 0 && localPlayer.drones?.slots?.[slot]) sendDroneMode(slot);
   }
   // Dev only (Vite dev server; stripped from production builds): P spawns a pirate group near us,
   // F9 toggles the pirate AI debug overlay. The server also refuses these in production.
@@ -896,6 +923,7 @@ window.addEventListener("mousemove", e => {
 window.addEventListener("contextmenu", e => e.preventDefault());
 window.addEventListener("mousedown", e => {
   if (e.button === 0 && mapHit(e.clientX, e.clientY)) return; // clicks on any map never fire
+  if (e.button === 0 && droneHudClick(e.clientX, e.clientY)) return; // dock / shop buttons never fire
   if (e.button === 0) {
     const card = classCardAt(e.clientX, e.clientY);
     if (card) { classMenu.pressId = card.id; return; } // consumed: no bullet, no hold
@@ -946,6 +974,12 @@ function handleMessage(event) {
     if (msg.explosions) explosionInfo = msg.explosions;
     if (msg.shipTypes) shipTypes = msg.shipTypes;
     if (msg.bulletTypes) bulletTypes = msg.bulletTypes;
+    if (msg.droneTypes) {
+      droneTypes = msg.droneTypes; droneOrder = msg.droneOrder || Object.keys(droneTypes);
+      if (msg.droneKeys) droneKeys = msg.droneKeys;
+      if (msg.droneSlots) droneSlots = msg.droneSlots;
+      for (const d of Object.values(droneTypes)) texImg(d.texture);
+    }
     if (msg.shipTextureScale) shipTextureScale = msg.shipTextureScale;
     if (msg.pickupTextures) {
       pickupTextures = msg.pickupTextures;
@@ -970,6 +1004,7 @@ function handleMessage(event) {
     if (msg.pickups) handlePickupEvents(msg.pickups);
     if (msg.playerDied) handlePlayerDiedEvents(msg.playerDied);
     if (msg.blasts) handleBlastEvents(msg.blasts); // before positions update: shatter from our copy
+    if (msg.beams) for (const b of msg.beams) droneBeams.push({ ...b, t0: performance.now() }); // b.life ms
     if (msg.rocks   !== undefined) { serverRocks = msg.rocks; syncRockAppearance(serverRocks); }
     if (msg.gems    !== undefined) serverGems    = msg.gems;
     if (msg.xpDrops !== undefined) serverXpDrops = msg.xpDrops || [];
@@ -1013,6 +1048,8 @@ function handleMessage(event) {
         localPlayer.upgradePoints = p.upgradePoints ?? localPlayer.upgradePoints;
         localPlayer.upgrades = p.upgrades || localPlayer.upgrades;
         localPlayer.shipType = p.shipType || 'basic';
+        localPlayer.drones = p.drones || { slots: [], tiers: {} };
+        localPlayer.dr = p.dr || [];
         if (p.dead) { localPlayer.vx = 0; localPlayer.vy = 0; }
       } else {
         const existing = remotePlayers.get(p.id);
@@ -1265,6 +1302,7 @@ window.addEventListener('keypress', e => {
 
 canvas.addEventListener('click', e => {
   if (localPlayer.dead) return;
+
   for (const box of upgradeHitBoxes) {
     if (e.clientX >= box.x && e.clientX <= box.x + box.w &&
         e.clientY >= box.y && e.clientY <= box.y + box.h) {
@@ -1333,7 +1371,7 @@ function drawXpBar(centerX, topY, radius, totalXp, scale = 1) {
   ctx.lineWidth = 1;
   ctx.strokeRect(x, topY, w, h);
 
-  ctx.font = 'bold 10px Ticketing';
+  ctx.font = 'bold 10px "Pixelify Sans"';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -1461,6 +1499,54 @@ function getRockSilhouette(texturePath, tintColor) {
   return c;
 }
 
+// The rock's outer line doubles as its health: drawn along the silhouette, it drains clockwise as
+// the rock takes damage. Explosion rocks show a red line underneath that pulses faster as hp drops.
+const ROCK_RING = { white: '#ffffff', gold: '#e9a92a', xp: '#7cc142', ice: '#87B4E9', warnDark: '#971E1D', warnBright: '#E43B3B' };
+const ROCK_RING_WIDTH = 6; // px, the same on every rock size (matches the gap the textures leave)
+const rockRingCache = new Map(); // texturePath → { pts, perim }
+function rockRingGeom(rock, size) {
+  const key = rock.texturePath;
+  let g = rockRingCache.get(key);
+  if (g) return g;
+  const poly = rockShapes[key]?.localPoly;
+  if (!poly) return null;
+  const R = size / 2 - 1.5, t = ROCK_RING_WIDTH, k = (R - t / 2) / R;
+  const pts = poly.map(([x, y]) => [x * k, y * k]);
+  let perim = 0;
+  for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; perim += Math.hypot(b[0] - a[0], b[1] - a[1]); }
+  g = { pts, perim, t };
+  rockRingCache.set(key, g);
+  return g;
+}
+function drawRockRing(rock, size) {
+  const g = rockRingGeom(rock, size);
+  if (!g) return;
+  const frac = rock.maxHp > 0 ? Math.max(0, Math.min(1, rock.hp / rock.maxHp)) : 1;
+  const tp = rock.texturePath || '';
+  const color = tp.startsWith('goldrocks') ? ROCK_RING.gold : tp.startsWith('xporerocks') ? ROCK_RING.xp : rock.cr ? ROCK_RING.ice : ROCK_RING.white;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  g.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath();
+  if (rock.ep && frac < 1) {
+    // Warning line: period 1 s at high hp, 0.5 s mid, 0.2 s when nearly dead.
+    const period = frac > 0.6 ? 1 : frac > 0.3 ? 0.5 : 0.2;
+    const on = (performance.now() / 1000 / period) % 1 < 0.5;
+    ctx.strokeStyle = on ? ROCK_RING.warnBright : ROCK_RING.warnDark;
+    ctx.lineWidth = g.t * (on ? 1.35 : 1);
+    ctx.stroke();
+  }
+  if (frac > 0) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = g.t;
+    if (frac < 1) ctx.setLineDash([g.perim * frac, g.perim + 10]);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawRocks(camX, camY) {
   const tint = objectTint();
   for (const rock of serverRocks) {
@@ -1500,8 +1586,10 @@ function drawRocks(camX, camY) {
       ctx.drawImage(silhouette, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
       ctx.restore();
     }
+    drawRockRing(rock, drawSize);
     if (rock.cr && crystalInfo.drawOnTop) drawRockCrystals(rock);
-    if (rock.ep) drawExplosionParticles(rock);
+    // Explosion rocks no longer show particles on their surface: the pulsing warning line under the hp ring
+    // (drawRockRing) carries that warning. The shards still fly out when the rock explodes.
 
     ctx.restore();
   }
@@ -2116,7 +2204,7 @@ let xpBarPulseAge = Infinity;
 function handleBlastEvents(events) {
   const E = explosionInfo;
   for (const ev of events) {
-    pushFx({ kind: 'blast', layer: 'world', life: E.ringDuration, x: ev.x, y: ev.y });
+    pushFx({ kind: 'blast', layer: 'world', life: E.ringDuration, x: ev.x, y: ev.y, tex: ev.tex, r: ev.r, a: ev.a || 0 });
     if (myId === null || localPlayer.dead) continue;
     const dx = torusDelta(localPlayer.x, ev.x, WORLD_W), dy = torusDelta(localPlayer.y, ev.y, WORLD_H);
     const dist = Math.hypot(dx, dy), pr = shipType(localPlayer.shipType).r;
@@ -2167,7 +2255,7 @@ function handleHitEvents(events) {
       if (fxOnScreen(ev.x, ev.y)) spawnRockChips(ev);
       continue;
     }
-    hitFlashPlayers.set(ev.targetId, HIT_FLASH_TIME);
+    if (ev.targetType !== 'drone') hitFlashPlayers.set(ev.targetId, HIT_FLASH_TIME);
     if (!fxOnScreen(ev.x, ev.y)) continue;
     const sniper = ev.b === 'sniper';
     const count = Math.round((SPARK_COUNT_MIN + Math.random() * (SPARK_COUNT_MAX - SPARK_COUNT_MIN)) * (sniper ? SPARK_SNIPER_COUNT : 1));
@@ -2414,6 +2502,14 @@ function tintedShipCanvas(shipId, color) {
 // Server says a ship died: shatter its tinted image from our local copy (no jump), like a rock.
 function handlePlayerDiedEvents(events) {
   for (const ev of events) {
+    if (ev.drone) { // a drone was destroyed: a burst of sparks, the dock shows its rebuild timer
+      if (!fxOnScreen(ev.x, ev.y)) continue;
+      for (let i = 0; i < 14; i++) {
+        const a = Math.random() * Math.PI * 2, spd = 80 + Math.random() * 220;
+        pushFx({ kind: 'spark', layer: 'world', life: SPARK_TIME * 1.6, x: ev.x, y: ev.y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, size: 3 + Math.round(Math.random() * 3) });
+      }
+      continue;
+    }
     let x = ev.x, y = ev.y, angle = ev.angle;
     if (ev.id === myId) { x = localPlayer.x; y = localPlayer.y; angle = localPlayer.angle; }
     else {
@@ -2562,19 +2658,25 @@ function drawFx(camX, camY, layer) {
       }
 
     } else if (e.kind === 'blast') {
-      // Stepped ring on the grid: gridSnap squares along a circle growing to blastRadius, fading out.
-      const E = explosionInfo, g = E.gridSnap;
+      // The exploded rock's own outline grows out to the blast radius, thinning and fading at its peak.
+      const E = explosionInfo;
       const [cx, cy] = toScreen(e.x, e.y);
-      const r = Math.max(g, Math.round(E.blastRadius * t / g) * g);
-      const n = Math.max(8, Math.ceil(2 * Math.PI * r / g));
-      ctx.globalAlpha = Math.max(0, 1 - t);
-      ctx.fillStyle = E.ringColor;
-      for (let i = 0; i < n; i++) {
-        const a = i / n * Math.PI * 2;
-        // Grid relative to the blast center, so the ring reads as blocky squares.
-        ctx.fillRect(cx + Math.round(Math.cos(a) * r / g) * g - g / 2, cy + Math.round(Math.sin(a) * r / g) * g - g / 2, g, g);
-      }
-      ctx.globalAlpha = 1;
+      const poly = e.tex && rockShapes[e.tex]?.localPoly;
+      const r0 = e.r || 64, ease = 1 - Math.pow(1 - t, 3);
+      const k = 1 + (E.blastRadius / r0 - 1) * ease;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - t * t);
+      ctx.strokeStyle = E.ringColor;
+      ctx.lineWidth = Math.max(1.5, 10 * (1 - t));
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      if (poly) {
+        const ca = Math.cos(e.a), sa = Math.sin(e.a);
+        poly.forEach(([x, y], i) => { const px = cx + (x * ca - y * sa) * k, py = cy + (x * sa + y * ca) * k; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+        ctx.closePath();
+      } else ctx.arc(cx, cy, r0 * k, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     } else if (e.kind === 'ring') {
       const o = fxPlayer(e.playerId);
       if (!o) continue;
@@ -2596,7 +2698,7 @@ function drawFx(camX, camY, layer) {
       if (!visible(sx, sy, 200)) continue;
       const rise = LEVEL_TEXT_RISE * Math.floor(t * LEVEL_TEXT_STEPS) / LEVEL_TEXT_STEPS;
       ctx.fillStyle = o.color || '#ffffff';
-      ctx.font = `${LEVEL_TEXT_FONT_PX}px Ticketing`;
+      ctx.font = `${LEVEL_TEXT_FONT_PX}px "Pixelify Sans"`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.fillText(e.text, Math.round(sx), Math.round(sy - shipType(o.shipType).r - LEVEL_TEXT_ABOVE - rise));
@@ -2783,7 +2885,7 @@ function drawHitDebug(camX, camY) {
 }
 
 function drawNickname(centerX, aboveY, name) {
-  ctx.font = '12px Ticketing';
+  ctx.font = '12px "Pixelify Sans"';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -2824,7 +2926,7 @@ function drawPirateDebug(camX, camY) {
   const colors = { PATROL: '#9ca3af', LOOT: '#facc15', ENGAGE: '#ef4444', RETREAT: '#60a5fa', FLEE: '#a78bfa' };
   ctx.save();
   ctx.lineWidth = 1.5;
-  ctx.font = '12px Ticketing';
+  ctx.font = '12px "Pixelify Sans"';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   for (const [, p] of remotePlayers) {
@@ -3031,7 +3133,7 @@ function drawMinimap() {
 
   // Coordinates + ping above minimap
   ctx.save();
-  ctx.font = `${Math.round(13 * ks)}px Ticketing`;
+  ctx.font = `${Math.round(13 * ks)}px "Pixelify Sans"`;
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
   ctx.fillStyle = "rgba(255,255,255,0.7)";
@@ -3084,7 +3186,42 @@ function roundRect(cx, x, y, w, h, r) {
   cx.closePath();
 }
 
-const UPGRADE_BAR_XS = [17, 25, 33, 41, 49, 57];
+// Short names shown on the cards (full names live in UPGRADE_DEFS_CLIENT[].label).
+const UPGRADE_SHORT_NAMES = {
+  healthCap: 'health', healthRegen: 'hp regen', bulletReload: 'reload', bulletSpeed: 'bullet speed',
+  bulletDamage: 'bullet dmg', shipSpeed: 'ship speed', shipAgility: 'agility', bodyDamage: 'ram damage', collisionShield: 'shield',
+};
+
+// A small keycap: rounded box with a key label. Returns its width (ref px).
+function drawKeycap(label, x, cy, size = 12) {
+  ctx.font = `${size}px "Pixelify Sans"`;
+  const w = Math.max(size + 8, ctx.measureText(label).width + 10), h = size + 8;
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  roundRect(ctx, x, cy - h / 2, w, h, 5);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, x, cy - h / 2, w, h, 5);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + w / 2, cy + 1);
+  return w;
+}
+// Keycap + text in a row; returns total width. align 'left' draws from x, 'right' ends at x.
+function drawKeyHint(key, text, x, cy, align = 'left', size = 12) {
+  ctx.font = `${size}px "Pixelify Sans"`;
+  const tw = ctx.measureText(text).width, kw = Math.max(size + 8, ctx.measureText(key).width + 10), total = kw + 6 + tw;
+  const x0 = align === 'right' ? x - total : x;
+  drawKeycap(key, x0, cy, size);
+  ctx.font = `${size}px "Pixelify Sans"`;
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x0 + kw + 6, cy + 1);
+  return total;
+}
 
 function drawUpgradeBar() {
   if (!myId || localPlayer.dead) return;
@@ -3092,136 +3229,174 @@ function drawUpgradeBar() {
   const upgrades = localPlayer.upgrades;
   const btnW  = 80;
   const btnH  = 112;
-  const gap   = 16;
+  const gap   = 12;
+  const headH = 30;                       // ref px: header row above the cards
   const SLOTS = UPGRADE_DEFS_CLIENT.length;
   const totalW = SLOTS * btnW + (SLOTS - 1) * gap;
-  // Everything below is in reference px from the bar's top-left (startX = startY = 0), drawn through one
-  // transform; hit boxes and hover use the same origin and scale. The bar sits UPGRADE_BAR_GAP left of
-  // the corner minimap's current edge (recomputed every frame, so the gap holds while the minimap grows or
-  // shrinks), bottom-aligned with it.
   const { s: us } = layout();
-  const startX = 0, startY = 0;
   const mini = minimapCornerRect();
-  const bottomY = mini.y + mini.size; // shared bottom line with the minimap
+  const bottomY = mini.y + mini.size;     // shared bottom line with the minimap
   const originX = mini.x - UPGRADE_BAR_GAP * us - totalW * us;
-  const hiddenSlide = btnH + HUD_CORNER_MARGIN + 12; // below the window's bottom edge, shadow included
+  const hiddenSlide = btnH + headH + HUD_CORNER_MARGIN + 12;
+  const points = localPlayer.upgradePoints ?? 0;
 
-  // Auto-show/hide only on transition so manual toggle isn't overridden every frame
-  const hasPoints = localPlayer.upgradePoints > 0;
-  if (hasPoints && _prevUpgradePoints === 0) upgradeBarHidden = false;
+  // Auto-show when points arrive, auto-hide when spent; U toggles in between.
+  const hasPoints = points > 0;
+  if (hasPoints && _prevUpgradePoints === 0 && !droneShopOpen) upgradeBarHidden = false;
   if (!hasPoints && _prevUpgradePoints > 0) upgradeBarHidden = true;
-  _prevUpgradePoints = localPlayer.upgradePoints;
+  _prevUpgradePoints = points;
 
   const slideTarget = upgradeBarHidden ? hiddenSlide : 0;
   upgradeBarSlideY += (slideTarget - upgradeBarSlideY) * 0.15;
-
   const originY = bottomY - (btnH - upgradeBarSlideY) * us;
-
-  // Label travels with the bar; when fully hidden it stays on the bar's bottom line.
-  ctx.save();
-  ctx.font = `${Math.round(16 * us)}px Ticketing`;
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'bottom';
-  ctx.fillStyle = 'rgba(255,255,255,0.5)';
-  ctx.fillText(
-    `press "U" to ${upgradeBarHidden ? 'open' : 'hide'}  |  ${localPlayer.upgradePoints ?? 0} points available`,
-    originX + totalW * us, Math.min(originY - 8 * us, bottomY)
-  );
-  ctx.restore();
 
   upgradeHitBoxes.length = 0;
 
-  if (upgradeBarSlideY >= hiddenSlide - 2) return;
+  // Hidden: one pill on the bottom line, "[U] show upgrades · N points".
+  if (upgradeBarSlideY >= hiddenSlide - 2) {
+    if (droneShopOpen || droneShopSlideY < DRONE_SHOP_HIDDEN - 2) return; // the shop has the slot
+    ctx.save();
+    ctx.translate(originX + totalW * us, bottomY - 14 * us);
+    ctx.scale(us, us);
+    ctx.font = '13px "Pixelify Sans"';
+    const ptsText = `${points} point${points === 1 ? '' : 's'}`;
+    const ptsW = ctx.measureText(ptsText).width;
+    const hintW = 26 + 6 + ctx.measureText('show upgrades').width;
+    const w = hintW + 16 + ptsW + 28, h = 30;
+    ctx.fillStyle = '#050505';
+    roundRect(ctx, -w, -h / 2, w, h, 12);
+    ctx.fill();
+    ctx.strokeStyle = hasPoints ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 2;
+    roundRect(ctx, -w, -h / 2, w, h, 12);
+    ctx.stroke();
+    drawKeyHint('U', 'show upgrades', -w + 12, 0, 'left', 13);
+    ctx.font = '13px "Pixelify Sans"';
+    ctx.fillStyle = hasPoints ? '#f0b33a' : 'rgba(255,255,255,0.45)';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(ptsText, -14, 1);
+    // Second pill to the left: "[B] drones · N gold"
+    const gold = Math.floor(localPlayer.gemCount || 0);
+    const gText = `${gold} gold`;
+    const gW = ctx.measureText(gText).width;
+    const dHintW = 26 + 6 + ctx.measureText('drones').width;
+    const w2 = dHintW + 16 + gW + 28, x2 = -w - 10 - w2;
+    ctx.fillStyle = '#050505';
+    roundRect(ctx, x2, -h / 2, w2, h, 12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 2;
+    roundRect(ctx, x2, -h / 2, w2, h, 12);
+    ctx.stroke();
+    drawKeyHint('B', 'drones', x2 + 12, 0, 'left', 13);
+    ctx.font = '13px "Pixelify Sans"';
+    ctx.fillStyle = '#f0b33a';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(gText, x2 + w2 - 14, 1);
+    ctx.restore();
+    return;
+  }
 
-  // Mouse in the bar's reference space (for hover).
   const localMouseX = (mouseX - originX) / us, localMouseY = (mouseY - originY) / us;
   ctx.save();
   ctx.translate(originX, originY);
   ctx.scale(us, us);
 
-  // Dim shadow behind all upgrade buttons
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  roundRect(ctx, startX - 10, startY - 10, totalW + 20, btnH + 20, 18);
+  // Panel behind header + cards
+  // Solid panel: nothing from the world shows through behind the header or between the cards.
+  ctx.fillStyle = '#050505';
+  roundRect(ctx, -12, -headH - 10, totalW + 24, btnH + headH + 22, 18);
   ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, -12, -headH - 10, totalW + 24, btnH + headH + 22, 18);
+  ctx.stroke();
+
+  // Header: title + points on the left, key hints on the right
+  const hy = -headH / 2 - 4;
+  ctx.font = '15px "Pixelify Sans"';
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('upgrades', 0, hy + 1);
+  const titleW = ctx.measureText('upgrades').width;
+  ctx.font = '13px "Pixelify Sans"';
+  const ptsText = `${points} point${points === 1 ? '' : 's'} left`;
+  const pw = ctx.measureText(ptsText).width + 16;
+  ctx.fillStyle = hasPoints ? 'rgba(240,179,58,0.18)' : 'rgba(255,255,255,0.08)';
+  roundRect(ctx, titleW + 10, hy - 10, pw, 20, 10);
+  ctx.fill();
+  ctx.fillStyle = hasPoints ? '#f0b33a' : 'rgba(255,255,255,0.5)';
+  ctx.fillText(ptsText, titleW + 18, hy + 1);
+  const hw = drawKeyHint('U', 'hide', totalW, hy, 'right', 12);
+  drawKeyHint('1–9', 'upgrade', totalW - hw - 16, hy, 'right', 12);
 
   for (let i = 0; i < SLOTS; i++) {
     const def = UPGRADE_DEFS_CLIENT[i];
-    const bx = startX + i * (btnW + gap);
-    const by = startY;
-
+    const bx = i * (btnW + gap), by = 0;
     const level     = (upgrades && upgrades[def.id]) || 0;
     const maxed     = level >= MAX_UPGRADE_LEVEL;
-    const hasPoint  = localPlayer.upgradePoints >= 1;
-    const canAfford = !maxed && hasPoint;
+    const canAfford = !maxed && hasPoints;
     const hovered   = localMouseX >= bx && localMouseX <= bx + btnW && localMouseY >= by && localMouseY <= by + btnH;
 
-    ctx.globalAlpha = (!hasPoint && !maxed) ? 0.35 : 1;
+    ctx.globalAlpha = (!hasPoints && !maxed) ? 0.45 : 1;
 
-    // Base texture
+    // Card (frame + icon)
+    // Card body is drawn here; the texture is clipped inside the frame so its own white outline never shows.
     const img = upgradeImgs[def.id];
+    ctx.fillStyle = '#0b0b0b';
+    ctx.beginPath(); ctx.roundRect(bx, by, btnW, btnH, 14); ctx.fill();
     if (img && img._loaded) {
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(bx + 4, by + 4, btnW - 8, btnH - 8, 11); ctx.clip();
       ctx.drawImage(img, bx, by, btnW, btnH);
-    } else {
-      ctx.fillStyle = 'rgba(0,0,0,0.85)';
-      roundRect(ctx, bx, by, btnW, btnH, 14);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-      ctx.lineWidth = 2;
-      roundRect(ctx, bx, by, btnW, btnH, 14);
-      ctx.stroke();
+      ctx.restore();
     }
 
-    // Erase baked static dots from SVG artwork
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(bx + 14, by + 66, 52, 11);
+    // Hotkey badge, top-left
+    ctx.font = '10px "Pixelify Sans"';
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    roundRect(ctx, bx + 7, by + 7, 16, 16, 4);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(i + 1), bx + 15, by + 16);
 
-    // Progress bar pills
+    // Name
+    ctx.font = '11px "Pixelify Sans"';
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillText(UPGRADE_SHORT_NAMES[def.id] || def.label.toLowerCase(), bx + btnW / 2, by + 66);
+
+    // Level pips in the stat's color
+    const pip = 7, pg = 3, pipsW = MAX_UPGRADE_LEVEL * pip + (MAX_UPGRADE_LEVEL - 1) * pg;
     for (let d = 0; d < MAX_UPGRADE_LEVEL; d++) {
-      const barImg = d < level ? fullUpgradeImg : emptyUpgradeImg;
-      if (barImg._loaded) {
-        ctx.drawImage(barImg, bx + UPGRADE_BAR_XS[d], by + 67, 6, 16);
-      } else {
-        roundRect(ctx, bx + UPGRADE_BAR_XS[d], by + 67, 6, 16, 3);
-        if (d < level) { ctx.fillStyle = '#D9D9D9'; ctx.fill(); }
-        else { ctx.strokeStyle = 'rgba(217,217,217,0.35)'; ctx.lineWidth = 1; ctx.stroke(); }
-      }
+      const px = bx + (btnW - pipsW) / 2 + d * (pip + pg), py = by + 80;
+      roundRect(ctx, px, py, pip, pip, 2);
+      if (d < level) { ctx.fillStyle = def.color; ctx.fill(); }
+      else { ctx.strokeStyle = def.color; ctx.globalAlpha *= 0.6; ctx.lineWidth = 1.5; ctx.stroke(); ctx.globalAlpha = (!hasPoints && !maxed) ? 0.45 : 1; }
     }
 
-    // Hover highlight
-    if (hovered) {
-      ctx.fillStyle = 'rgba(255,255,255,0.07)';
-      roundRect(ctx, bx + 2, by + 2, 76, 108, 12);
-      ctx.fill();
-    }
+    // State line
+    ctx.font = '10px "Pixelify Sans"';
+    if (maxed) { ctx.fillStyle = 'rgba(255,215,0,0.9)'; ctx.fillText('max', bx + btnW / 2, by + 99); }
+    else if (canAfford) { ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillText('+1', bx + btnW / 2, by + 99); }
 
-    // State border overlay
-    if (maxed) {
-      ctx.strokeStyle = 'rgba(255,215,0,0.85)';
-      ctx.lineWidth = 3;
-      roundRect(ctx, bx + 2, by + 2, 76, 108, 12);
-      ctx.stroke();
-    } else if (canAfford) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-      ctx.lineWidth = 2;
-      roundRect(ctx, bx + 2, by + 2, 76, 108, 12);
-      ctx.stroke();
-    }
+    // Hover, can-buy and max borders in the stat's color
+    if (hovered) { ctx.fillStyle = 'rgba(255,255,255,0.06)'; roundRect(ctx, bx + 2, by + 2, btnW - 4, btnH - 4, 12); ctx.fill(); }
+    // One frame per card, always drawn here: stat color when you can buy, gold at max, soft white otherwise.
+    ctx.strokeStyle = maxed ? 'rgba(255,215,0,0.85)' : canAfford ? def.color : 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(bx + 1.5, by + 1.5, btnW - 3, btnH - 3, 12.5); ctx.stroke();
 
     // Keypress flash
     const flashAlpha = Math.max(0, 0.45 - (performance.now() - upgradeFlashTime[i]) / 250 * 0.45);
     if (flashAlpha > 0) {
       ctx.fillStyle = `rgba(255,255,255,${flashAlpha.toFixed(2)})`;
-      roundRect(ctx, bx + 2, by + 2, 76, 108, 12);
+      roundRect(ctx, bx + 2, by + 2, btnW - 4, btnH - 4, 12);
       ctx.fill();
-    }
-
-    // Status label at bottom
-    ctx.font = '10px Ticketing';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    if (maxed) {
-      ctx.fillStyle = 'rgba(255,215,0,0.85)';
-      ctx.fillText('MAX', bx + btnW / 2, by + 101);
     }
 
     upgradeHitBoxes.push({ x: originX + bx * us, y: originY + by * us, w: btnW * us, h: btnH * us, id: def.id });
@@ -3237,7 +3412,7 @@ const HUD_INFO_FONT = 14;
 function drawHUD() {
   const { s, safe } = layout();
   const x = safe.right - HUD_INFO_PAD * s, y = safe.y + HUD_INFO_PAD * s, line = (HUD_INFO_FONT + 8) * s;
-  ctx.font = `${Math.round(HUD_INFO_FONT * s)}px Ticketing`;
+  ctx.font = `${Math.round(HUD_INFO_FONT * s)}px "Pixelify Sans"`;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'top';
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -3259,19 +3434,19 @@ const STATUS_PANEL_CONFIG = {
   cardFile: id => `${id}icon1.svg`, // class id → card file in cardDir
   fallbackClass: 'basic',   // card used when a class's file is missing or fails to load
   cardScale: 0.75,          // × native card size (bars follow the drawn card's width)
-  barGap: 8,                // px: card → first bar, and between bars
-  barHeight: 16,            // px
+  barGap: 24,               // px: card → first bar, and between bars (room for the label above)
+  barHeight: 8,             // px: thin pill
   barTip: 8,                // px pointed tip at each end
-  healthTrack: 'rgba(255,255,255,0.6)', // white track under the health fill
-  health: 'rgba(255,90,90,0.8)',        // #FF5A5A
-  healthTrail: 'rgba(255,184,184,0.8)', // #FFB8B8, between the track and the red fill
-  levelTrack: 'rgba(212,224,154,0.35)', // #D4E09A track under the level fill
-  level: 'rgba(212,224,154,0.8)',       // #D4E09A
-  levelText: '#F6FADF',
-  gold: 'rgba(242,181,58,0.8)',         // #F2B53A, full width, no track
-  goldText: '#FFF0CC',
-  textShadow: { dy: 1, color: 'rgba(0,0,0,0.6)' }, // 1px dark shadow: the light text is low-contrast on the bright fills
-  font: 16,                 // px Ticketing: digits / "l" ≈ 10.5px tall (cap height ≈ 0.66em)
+  healthTrack: 'rgba(255,255,255,0.14)', // faint track under the health fill
+  health: '#ff5a5a',
+  healthTrail: 'rgba(255,184,184,0.55)', // between the track and the red fill
+  levelTrack: 'rgba(255,255,255,0.14)',
+  level: '#d9d9c2',
+  levelText: 'rgba(255,255,255,0.8)',
+  gold: '#f0b33a',
+  goldText: 'rgba(255,255,255,0.8)',
+  textShadow: null,
+  font: 16,                 // px "Pixelify Sans": digits / "l" ≈ 10.5px tall (cap height ≈ 0.66em)
   capHeight: 10.5,          // px, used to center text vertically
   fillTime: 0.2,            // s: health and level fills slide to a new value (ease-out)
   trailHold: 0.3,           // s the health-loss trail holds at the old width
@@ -3383,18 +3558,12 @@ function scaledStatusCard(img) {
   return c;
 }
 
-// Stretched hexagon from x0 to x1 around cy; tips shrink to half the width when narrower than 2 tips.
+// Thin pill from x0 to x1 around cy (round ends; very short fills stay a dot).
 function statusBarPath(x0, x1, cy) {
   const C = STATUS_PANEL_CONFIG, h = C.barHeight / 2;
-  const tip = Math.min(C.barTip, (x1 - x0) / 2);
+  const r = Math.min(h, (x1 - x0) / 2);
   ctx.beginPath();
-  ctx.moveTo(x0, cy);
-  ctx.lineTo(x0 + tip, cy - h);
-  ctx.lineTo(x1 - tip, cy - h);
-  ctx.lineTo(x1, cy);
-  ctx.lineTo(x1 - tip, cy + h);
-  ctx.lineTo(x0 + tip, cy + h);
-  ctx.closePath();
+  ctx.roundRect ? ctx.roundRect(x0, cy - h, x1 - x0, C.barHeight, r) : ctx.rect(x0, cy - h, x1 - x0, C.barHeight);
 }
 
 // Fill from x0 over `frac` of the bar (nothing at 0).
@@ -3409,12 +3578,12 @@ function statusBarFill(x0, w, cy, frac, color) {
 // Text centered in the bar at integer pixels (baseline from the cap height).
 function statusBarText(text, x0, w, cy, color) {
   const C = STATUS_PANEL_CONFIG;
-  ctx.font = `${C.font}px Ticketing`;
+  ctx.font = `${C.font}px "Pixelify Sans"`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = color;
-  const tw = ctx.measureText(text).width;
-  const tx = Math.round(x0 + (w - tw) / 2), ty = Math.round(cy + C.capHeight / 2);
+  // Small label above the bar, left-aligned (the bar itself is too thin for text).
+  const tx = Math.round(x0), ty = Math.round(cy - C.barHeight / 2 - 6);
   if (C.textShadow) {
     ctx.fillStyle = C.textShadow.color;
     ctx.fillText(text, tx, ty + C.textShadow.dy);
@@ -3435,6 +3604,7 @@ function drawHudPanel() {
   ctx.drawImage(scaled, x0, C.corner);
 
   const barY = i => C.corner + scaled.height + C.barGap + i * (C.barHeight + C.barGap);
+  hudPanelBottom = barY(2) + C.barHeight; // the drone dock starts below the last bar
   const cyOf = i => barY(i) + C.barHeight / 2;
 
   // Health: track, loss trail, fill.
@@ -3472,11 +3642,11 @@ function drawDeathScreen() {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
-  ctx.font = `bold ${Math.round(64 * s)}px Ticketing`;
+  ctx.font = `bold ${Math.round(64 * s)}px "Pixelify Sans"`;
   ctx.fillStyle = "#ef4444";
   ctx.fillText("YOU DIED", canvas.width / 2, canvas.height / 2 - 44 * s);
 
-  ctx.font = `${Math.round(24 * s)}px Ticketing`;
+  ctx.font = `${Math.round(24 * s)}px "Pixelify Sans"`;
   ctx.fillStyle = "rgba(255,255,255,0.8)";
   ctx.fillText(
     `Respawning in ${Math.ceil(Math.max(0, localPlayer.respawnTimer))}s...`,
@@ -3493,7 +3663,7 @@ function drawConnecting() {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = `${Math.round(28 * s)}px Ticketing`;
+  ctx.font = `${Math.round(28 * s)}px "Pixelify Sans"`;
   ctx.fillStyle = "rgba(255,255,255,0.8)";
   ctx.fillText("Connecting to server...", canvas.width / 2, canvas.height / 2);
   ctx.textAlign = "left";
@@ -3628,6 +3798,337 @@ function layout() {
   return layoutCache;
 }
 
+
+// ===================== Drones (client) =====================
+// Server: DRONE_TYPES in server.js. Up to 4 drones in any mix; each type has a tier shared by its drones.
+// World: drones at 30 px in their role color, hp ring only when hurt; the laser stops, shows its aim, then fires.
+// HUD: the dock (left column under the status bars, one chip per drone, Z X C V) and the shop (B, bottom slot).
+let droneTypes = {};
+let droneOrder = ['mining', 'defence', 'attack', 'laser'];
+let droneKeys = ['Z', 'X', 'C', 'V'];
+let droneSlots = 4;
+let droneShopOpen = false;
+const DRONE_SHOP_HIDDEN = 112 + 30 + 32 + 12;
+let droneShopSlideY = DRONE_SHOP_HIDDEN;
+const droneFlashTime = [-1, -1, -1, -1];
+const droneHitBoxes = [];      // [{x, y, w, h, id, kind: 'buy'|'upgrade'|'mode'|'sell'}] rebuilt every frame
+const droneBeams = [];         // laser beams { x, y, a, len, c, life, t0 }
+const droneRender = new Map(); // `${owner}:${uid}` → { x, y, a, seen } smoothed draw position
+let hudPanelBottom = 260;
+const DRONE_DRAW = 30;
+
+const droneSend = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+const sendDroneBuy = type => droneSend({ type: 'buyDrone', id: type });
+const sendDroneUpgrade = type => droneSend({ type: 'upgradeDrone', id: type });
+const sendDroneMode = slot => droneSend({ type: 'droneMode', slot });
+const sendDroneSell = slot => droneSend({ type: 'sellDrone', slot });
+
+// Mousedown on a dock/shop button: act and swallow the click (returns true).
+function droneHudClick(x, y) {
+  if (localPlayer.dead) return false;
+  // Later boxes are drawn on top (the × over its chip), so test from the end.
+  for (let i = droneHitBoxes.length - 1; i >= 0; i--) {
+    const b = droneHitBoxes[i];
+    if (x < b.x || x > b.x + b.w || y < b.y || y > b.y + b.h) continue;
+    if (b.kind === 'buy') sendDroneBuy(b.id);
+    else if (b.kind === 'upgrade') sendDroneUpgrade(b.id);
+    else if (b.kind === 'mode') sendDroneMode(b.id);
+    else if (b.kind === 'sell') sendDroneSell(b.id);
+    return true;
+  }
+  return false;
+}
+
+function drawDroneSprite(type, sx, sy, angle, size, alpha = 1) {
+  const img = texImg(droneTypes[type]?.texture || '');
+  if (!img._loaded) return;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.translate(sx, sy);
+  ctx.rotate(angle + Math.PI / 2); // texture up = nose
+  ctx.drawImage(img, -size / 2, -size / 2, size, size);
+  ctx.restore();
+}
+
+function drawDrones(camX, camY) {
+  const now = performance.now();
+  const owners = [];
+  if (!localPlayer.dead && localPlayer.dr) owners.push([myId, localPlayer.dr]);
+  for (const [id, p] of remotePlayers) if (!p.dead && p.dr && p.dr.length) owners.push([id, p.dr]);
+
+  // Beams under the drones: start bright and wide, thin out until gone (the drone holds still meanwhile).
+  for (let i = droneBeams.length - 1; i >= 0; i--) {
+    const b = droneBeams[i], t = (now - b.t0) / (b.life || 400);
+    if (t >= 1) { droneBeams.splice(i, 1); continue; }
+    const sx = viewW / 2 + torusDelta(b.x, camX, WORLD_W), sy = viewH / 2 + torusDelta(b.y, camY, WORLD_H);
+    const ex = sx + Math.cos(b.a) * b.len, ey = sy + Math.sin(b.a) * b.len;
+    const k = 1 - t * t; // holds full width, then collapses
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = b.c; ctx.lineWidth = 12 * k + 1;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(1, 4 * k);
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.restore();
+  }
+
+  for (const [ownerId, list] of owners) {
+    for (const [uid, ti, x, y, a, hpf, phase] of list) {
+      const type = droneOrder[ti];
+      if (!type) continue;
+      const key = `${ownerId}:${uid}`;
+      let r = droneRender.get(key);
+      if (!r || now - r.seen > 500) r = { x, y, a };
+      const follow = phase ? 0.5 : 0.25; // a stopped laser snaps onto its exact spot so the beam lines up
+      r.x = wrapX(r.x + torusDelta(x, r.x, WORLD_W) * follow);
+      r.y = wrapY(r.y + torusDelta(y, r.y, WORLD_H) * follow);
+      r.a += Math.atan2(Math.sin(a - r.a), Math.cos(a - r.a)) * (phase ? 0.5 : 0.3);
+      r.seen = now;
+      droneRender.set(key, r);
+      const sx = viewW / 2 + torusDelta(r.x, camX, WORLD_W), sy = viewH / 2 + torusDelta(r.y, camY, WORLD_H);
+      if (sx < -40 || sx > viewW + 40 || sy < -40 || sy > viewH + 40) continue;
+      if (phase === 1) { // aiming: a thin dashed sight line that brightens toward the shot
+        const col = droneTypes[type]?.color || '#fff';
+        ctx.save();
+        ctx.strokeStyle = col; ctx.globalAlpha = 0.35 + 0.35 * Math.sin(now / 50) ** 2;
+        ctx.lineWidth = 2; ctx.setLineDash([10, 8]);
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(r.a) * 760, sy + Math.sin(r.a) * 760); ctx.stroke();
+        ctx.setLineDash([]); ctx.globalAlpha = 0.9; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(sx, sy, 22 + 4 * Math.sin(now / 70), 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
+      drawDroneSprite(type, sx, sy, r.a, DRONE_DRAW);
+      if (hpf < 0.999) { // hp ring only when hurt
+        ctx.save();
+        ctx.lineCap = 'round'; ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+        ctx.beginPath(); ctx.arc(sx, sy, 21, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#ff5a5a';
+        ctx.beginPath(); ctx.arc(sx, sy, 21, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, hpf)); ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+  for (const [k, r] of droneRender) if (now - r.seen > 2000) droneRender.delete(k);
+}
+
+function drawPips(cx, cy, n, total, color, size = 6, gap = 3) {
+  const w = total * size + (total - 1) * gap;
+  for (let i = 0; i < total; i++) {
+    const x = cx - w / 2 + i * (size + gap);
+    ctx.beginPath(); ctx.roundRect(x, cy - size / 2, size, size, 1.5);
+    if (i < n) { ctx.fillStyle = color; ctx.fill(); }
+    else { ctx.strokeStyle = color; ctx.globalAlpha *= 0.6; ctx.lineWidth = 1.5; ctx.stroke(); ctx.globalAlpha /= 0.6; }
+  }
+}
+
+function drawGoldGem(cx, cy, size = 10) {
+  ctx.fillStyle = '#f0b33a';
+  ctx.beginPath(); ctx.moveTo(cx, cy - size / 2); ctx.lineTo(cx + size / 2, cy); ctx.lineTo(cx, cy + size / 2); ctx.lineTo(cx - size / 2, cy); ctx.closePath(); ctx.fill();
+}
+
+// Dock: one 56 px chip per drone, in a column under the status bars. Nothing until the first purchase.
+function drawDroneDock() {
+  if (!myId || localPlayer.dead) return;
+  const slots = localPlayer.drones?.slots || [], tiers = localPlayer.drones?.tiers || {};
+  if (!slots.length) return;
+  const S = 56, G = 10, x0 = STATUS_PANEL_CONFIG.corner;
+  let y = hudPanelBottom + 26;
+  ctx.save();
+  ctx.font = '13px "Pixelify Sans"';
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+  ctx.fillText(`drones ${slots.length}/${droneSlots}`, x0, y - 6);
+  const now = performance.now();
+  slots.forEach((d, i) => {
+    const def = droneTypes[d.type];
+    if (!def) return;
+    const rebuilding = d.rb > 0;
+    const hovered = mouseX >= x0 - 4 && mouseX <= x0 + S + 10 && mouseY >= y - 10 && mouseY <= y + S;
+    ctx.fillStyle = '#0b0b0b';
+    ctx.beginPath(); ctx.roundRect(x0, y, S, S, 14); ctx.fill();
+    ctx.lineWidth = 3;
+    if (d.hit && !rebuilding) ctx.strokeStyle = `rgba(255,95,85,${0.6 + 0.4 * Math.sin(now / 60)})`;
+    else ctx.strokeStyle = rebuilding ? 'rgba(255,255,255,0.25)' : d.hold ? 'rgba(255,255,255,0.6)' : hovered ? '#ffffff' : 'rgba(255,255,255,0.85)';
+    ctx.setLineDash(d.hold && !rebuilding ? [6, 5] : []);
+    ctx.beginPath(); ctx.roundRect(x0 + 1.5, y + 1.5, S - 3, S - 3, 12.5); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = '11px "Pixelify Sans"';
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(droneKeys[i] || '', x0 + 8, y + 11);
+    drawPips(x0 + S - 18, y + 11, tiers[d.type] || 1, 3, def.color, 5, 2);
+    drawDroneSprite(d.type, x0 + S / 2, y + S / 2 + 1, -Math.PI / 2, 26, rebuilding ? 0.3 : d.hold ? 0.7 : 1);
+    if (rebuilding) {
+      ctx.font = '12px "Pixelify Sans"'; ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.textAlign = 'center';
+      ctx.fillText(`${d.rb}s`, x0 + S / 2, y + S - 9);
+    } else {
+      const bw = S - 18, f = Math.max(0, Math.min(1, d.hp / d.mhp));
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.beginPath(); ctx.roundRect(x0 + 9, y + S - 10, bw, 4, 2); ctx.fill();
+      if (f > 0) { ctx.fillStyle = '#ff5a5a'; ctx.beginPath(); ctx.roundRect(x0 + 9, y + S - 10, Math.max(4, bw * f), 4, 2); ctx.fill(); }
+    }
+    droneHitBoxes.push({ x: x0, y, w: S, h: S, id: i, kind: 'mode' });
+    if (hovered) {
+      // Delete button on the chip's top-right corner
+      const bx = x0 + S - 4, by = y + 4, br = 10;
+      const overX = Math.hypot(mouseX - bx, mouseY - by) <= br + 2;
+      ctx.fillStyle = overX ? '#ff5f55' : '#1a1a1a';
+      ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = overX ? '#ffffff' : 'rgba(255,255,255,0.7)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(bx - 4, by - 4); ctx.lineTo(bx + 4, by + 4); ctx.moveTo(bx + 4, by - 4); ctx.lineTo(bx - 4, by + 4); ctx.stroke();
+      droneHitBoxes.push({ x: bx - br - 2, y: by - br - 2, w: 2 * br + 4, h: 2 * br + 4, id: i, kind: 'sell' });
+      // Tooltip to the right
+      const refund = Math.floor(def.price * 0.5);
+      const l1 = rebuilding ? `${def.name} · rebuilding` : `${def.name} · ${d.hold ? 'holding' : 'following'}`;
+      const l2 = `${droneKeys[i]} or click: follow / hold`, l3 = `×: delete (+${refund} gold)`;
+      ctx.font = '12px "Pixelify Sans"';
+      const tw = Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width, ctx.measureText(l3).width) + 20;
+      const tx = x0 + S + 18, ty = y;
+      ctx.fillStyle = '#050505';
+      ctx.beginPath(); ctx.roundRect(tx, ty, tw, 58, 10); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.roundRect(tx, ty, tw, 58, 10); ctx.stroke();
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff'; ctx.fillText(l1, tx + 10, ty + 14);
+      ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillText(l2, tx + 10, ty + 30);
+      ctx.fillStyle = overX ? '#ff8a80' : 'rgba(255,255,255,0.55)'; ctx.fillText(l3, tx + 10, ty + 46);
+    }
+    y += S + G;
+  });
+  ctx.restore();
+}
+
+// Shop: same slot and look as the upgrade bar; never open together.
+function drawDroneShop() {
+  droneHitBoxes.length = 0; // shop + dock rebuild their boxes every frame (shop draws first)
+  if (!myId || localPlayer.dead) { droneShopSlideY = DRONE_SHOP_HIDDEN; return; }
+  const cardW = 195, cardH = 112, gap = 12, headH = 30;
+  const totalW = 4 * cardW + 3 * gap; // = upgrade bar width
+  const { s: us } = layout();
+  const mini = minimapCornerRect();
+  const bottomY = mini.y + mini.size;
+  const originX = mini.x - UPGRADE_BAR_GAP * us - totalW * us;
+  droneShopSlideY += ((droneShopOpen ? 0 : DRONE_SHOP_HIDDEN) - droneShopSlideY) * 0.15;
+  if (droneShopSlideY >= DRONE_SHOP_HIDDEN - 2) return;
+  const originY = bottomY - (cardH - droneShopSlideY) * us;
+  const gold = Math.floor(localPlayer.gemCount || 0), lvl = localPlayer.level || 1;
+  const slots = localPlayer.drones?.slots || [], tiers = localPlayer.drones?.tiers || {};
+  const full = slots.length >= droneSlots;
+  const lmx = (mouseX - originX) / us, lmy = (mouseY - originY) / us;
+
+  ctx.save();
+  ctx.translate(originX, originY);
+  ctx.scale(us, us);
+  ctx.fillStyle = '#050505';
+  roundRect(ctx, -12, -headH - 10, totalW + 24, cardH + headH + 22, 18); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1.5;
+  roundRect(ctx, -12, -headH - 10, totalW + 24, cardH + headH + 22, 18); ctx.stroke();
+
+  // Header: title, gold, slots used; key hints on the right
+  const hy = -headH / 2 - 4;
+  ctx.font = '15px "Pixelify Sans"'; ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('drones', 0, hy + 1);
+  let hx = ctx.measureText('drones').width + 10;
+  ctx.font = '13px "Pixelify Sans"';
+  const gText = `${gold} gold`, gw = ctx.measureText(gText).width + 30;
+  ctx.fillStyle = 'rgba(240,179,58,0.18)';
+  roundRect(ctx, hx, hy - 10, gw, 20, 10); ctx.fill();
+  drawGoldGem(hx + 11, hy, 9);
+  ctx.fillStyle = '#f0b33a'; ctx.fillText(gText, hx + 20, hy + 1);
+  hx += gw + 8;
+  const sText = `${slots.length}/${droneSlots} slots`, sw = ctx.measureText(sText).width + 16;
+  ctx.fillStyle = full ? 'rgba(255,95,85,0.18)' : 'rgba(255,255,255,0.08)';
+  roundRect(ctx, hx, hy - 10, sw, 20, 10); ctx.fill();
+  ctx.fillStyle = full ? '#ff8a80' : 'rgba(255,255,255,0.7)'; ctx.fillText(sText, hx + 8, hy + 1);
+  const w1 = drawKeyHint('B', 'hide', totalW, hy, 'right', 12);
+  const w2 = drawKeyHint('⇧ 1–4', 'upgrade', totalW - w1 - 14, hy, 'right', 12);
+  drawKeyHint('1–4', 'buy', totalW - w1 - w2 - 28, hy, 'right', 12);
+
+  droneOrder.forEach((type, i) => {
+    const def = droneTypes[type];
+    if (!def) return;
+    const owned = slots.filter(d => d.type === type).length;
+    const tier = owned ? (tiers[type] || 1) : 0;
+    const locked = lvl < def.unlockLevel;
+    const canBuy = !locked && !full && gold >= def.price;
+    const upPrice = tier >= 1 && tier < 3 ? def.upgrade[tier - 1] : null;
+    const canUp = upPrice !== null && gold >= upPrice;
+    const bx = i * (cardW + gap), by = 0;
+    ctx.globalAlpha = locked ? 0.5 : 1;
+
+    ctx.fillStyle = '#0b0b0b';
+    ctx.beginPath(); ctx.roundRect(bx, by, cardW, cardH, 14); ctx.fill();
+    ctx.strokeStyle = canBuy || canUp ? def.color : 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(bx + 1.5, by + 1.5, cardW - 3, cardH - 3, 12.5); ctx.stroke();
+
+    ctx.font = '10px "Pixelify Sans"';
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    roundRect(ctx, bx + 8, by + 8, 16, 16, 4); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(i + 1), bx + 16, by + 17);
+    drawDroneSprite(type, bx + 46, by + 22, -Math.PI / 2, 30);
+    ctx.font = '16px "Pixelify Sans"'; ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left';
+    ctx.fillText(def.name, bx + 68, by + 23);
+    if (owned) {
+      const nw = ctx.measureText(def.name).width;
+      ctx.font = '12px "Pixelify Sans"'; ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillText(`×${owned}`, bx + 68 + nw + 6, by + 24);
+    }
+    drawPips(bx + cardW - 30, by + 17, tier, 3, def.color, 6, 3);
+    ctx.font = '11px "Pixelify Sans"'; ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    const words = def.desc.split(' '); let line = '', ly = by + 50;
+    for (const w of words) {
+      const test = line ? `${line} ${w}` : w;
+      if (ctx.measureText(test).width > cardW - 28 && line) { ctx.fillText(line, bx + 14, ly); line = w; ly += 14; }
+      else line = test;
+    }
+    if (line) ctx.fillText(line, bx + 14, ly);
+
+    // Two buttons at the bottom: buy (left), upgrade (right)
+    const btnY = by + cardH - 30, btnH = 22, half = (cardW - 28 - 8) / 2;
+    const button = (x, w, enabled, kind, draw) => {
+      const hov = enabled && lmx >= x && lmx <= x + w && lmy >= btnY && lmy <= btnY + btnH;
+      ctx.fillStyle = hov ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.06)';
+      ctx.beginPath(); ctx.roundRect(x, btnY, w, btnH, 8); ctx.fill();
+      if (enabled) { ctx.strokeStyle = hov ? '#ffffff' : 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.roundRect(x, btnY, w, btnH, 8); ctx.stroke(); }
+      ctx.save(); ctx.globalAlpha *= enabled ? 1 : 0.5; draw(x, btnY + btnH / 2 + 1); ctx.restore();
+      if (enabled) droneHitBoxes.push({ x: originX + x * us, y: originY + btnY * us, w: w * us, h: btnH * us, id: type, kind });
+    };
+    const priceLabel = (x, cy, label, price, afford) => {
+      ctx.font = '12px "Pixelify Sans"'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff'; ctx.fillText(label, x + 9, cy);
+      const lw = ctx.measureText(label).width;
+      drawGoldGem(x + 9 + lw + 9, cy - 1, 8);
+      ctx.fillStyle = afford ? '#f0b33a' : '#ff8a80'; ctx.fillText(String(price), x + 9 + lw + 16, cy);
+    };
+    if (locked) {
+      ctx.font = '12px "Pixelify Sans"'; ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(`unlocks at level ${def.unlockLevel}`, bx + 14, btnY + btnH / 2 + 1);
+    } else {
+      button(bx + 14, half, canBuy, 'buy', (x, cy) => {
+        if (full) { ctx.font = '12px "Pixelify Sans"'; ctx.fillStyle = '#ff8a80'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText('slots full', x + 9, cy); }
+        else priceLabel(x, cy, 'buy', def.price, gold >= def.price);
+      });
+      button(bx + 14 + half + 8, half, canUp, 'upgrade', (x, cy) => {
+        ctx.font = '12px "Pixelify Sans"'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        if (tier >= 3) { ctx.fillStyle = 'rgba(255,215,0,0.9)'; ctx.fillText('max tier', x + 9, cy); }
+        else if (!tier) { ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillText('upgrade', x + 9, cy); }
+        else priceLabel(x, cy, 'tier ' + (tier + 1), upPrice, gold >= upPrice);
+      });
+    }
+
+    const flash = Math.max(0, 0.4 - (performance.now() - droneFlashTime[i]) / 250 * 0.4);
+    if (flash > 0) { ctx.fillStyle = `rgba(255,255,255,${flash.toFixed(2)})`; ctx.beginPath(); ctx.roundRect(bx + 3, by + 3, cardW - 6, cardH - 6, 11); ctx.fill(); }
+    ctx.globalAlpha = 1;
+  });
+  ctx.restore();
+}
+
 function draw() {
   // Fresh canvas state every frame, so nothing drawn last frame can leak into this one.
   resetCtxState();
@@ -3653,10 +4154,12 @@ function draw() {
     safeLayer('hud', drawHUD);
     safeLayer('hudPanel', drawHudPanel);
     safeLayer('upgradeBar', drawUpgradeBar);
+    safeLayer('droneShop', drawDroneShop);
+    safeLayer('droneDock', drawDroneDock);
     safeLayer('classMenu', drawClassMenu);
   });
   // A fading or hidden HUD takes no clicks or hovers (its hit boxes are rebuilt when it draws again).
-  if (hudAlpha < 1) { upgradeHitBoxes.length = 0; classMenu.rects = []; }
+  if (hudAlpha < 1) { upgradeHitBoxes.length = 0; droneHitBoxes.length = 0; classMenu.rects = []; }
   drawFaded(1 - fullT, () => safeLayer('minimap', drawMinimap));
   safeLayer('worldMap', drawWorldMap);
 
@@ -3694,6 +4197,7 @@ function drawWorld() {
   safeLayer('fxWorld', () => drawFx(camX, camY, 'world')); // sparks, pickup pops, level rings: above rocks and loot, below ships
   safeLayer('bullets', () => drawBullets(camX, camY));
   safeLayer('shards', () => drawShards(camX, camY));
+  safeLayer('drones', () => drawDrones(camX, camY));
   safeLayer('remotePlayers', () => drawRemotePlayers(camX, camY));
 
   if (!localPlayer.dead) safeLayer('localShip', () => {
@@ -3749,7 +4253,7 @@ const CLASS_CARD_H           = 224 * CLASS_CARD_SCALE;
 const CLASS_CARD_GAP         = 32 * CLASS_CARD_SCALE;
 const CLASS_CARD_BORDER      = 4 * CLASS_CARD_SCALE;
 const CLASS_CARD_RADIUS      = 14 * CLASS_CARD_SCALE;
-const CLASS_CARD_FILL        = 'rgba(0,0,0,0.5)'; // world shows through; border/name/art stay opaque
+const CLASS_CARD_FILL = '#0b0b0b'; // opaque: the world never shows through a class card
 const CLASS_NAME_FONT_PX     = 32 * CLASS_CARD_SCALE;
 const CLASS_NAME_RIGHT       = 241.5 * CLASS_CARD_SCALE; // card-relative right edge of the class name
 const CLASS_NAME_BASELINE    = 208 * CLASS_CARD_SCALE;   // card-relative baseline of the class name
@@ -3899,7 +4403,7 @@ function drawClassMenu() {
     ctx.globalAlpha = tp;
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'left';
-    ctx.font = `${px(CLASS_FONT_PX)}px Ticketing`;
+    ctx.font = `${px(CLASS_FONT_PX)}px "Pixelify Sans"`;
     ctx.fillText(`you've reached level ${level}!`, x0, oy + Math.round(ty) + px(CLASS_TITLE_BASELINES[0]));
     ctx.fillText('choose an upgrade:', x0, oy + Math.round(ty) + px(CLASS_TITLE_BASELINES[1]));
   }
@@ -3938,11 +4442,11 @@ function drawClassMenu() {
     if (art) ctx.drawImage(art, x, y, w, h);
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = `${px(CLASS_NAME_FONT_PX)}px Ticketing`;
+    ctx.font = `${px(CLASS_NAME_FONT_PX)}px "Pixelify Sans"`;
     ctx.textAlign = 'right';
     ctx.fillText(opt.name, x + px(CLASS_NAME_RIGHT), y + px(CLASS_NAME_BASELINE));
     if (!opt.available) {
-      ctx.font = `${px(CLASS_SOON_FONT_PX)}px Ticketing`;
+      ctx.font = `${px(CLASS_SOON_FONT_PX)}px "Pixelify Sans"`;
       ctx.fillText('soon', x + w - px(12), y + px(24));
     }
 
@@ -3970,7 +4474,7 @@ function drawClassMenu() {
     ctx.globalAlpha = classPartProgress(n);
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'left';
-    ctx.font = `${px(CLASS_HINT_FONT_PX)}px Ticketing`;
+    ctx.font = `${px(CLASS_HINT_FONT_PX)}px "Pixelify Sans"`;
     ctx.fillText(hoverHint, x0, oy + px(CLASS_CARD_TOP + CLASS_CARD_H + CLASS_HINT_GAP));
   }
   ctx.restore();
@@ -4178,10 +4682,10 @@ function drawWorldMap() {
   // Header: title left, current chunk + coordinates right (lowercase).
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'alphabetic';
-  ctx.font = `${px(MAP_TITLE_FONT_PX)}px Ticketing`;
+  ctx.font = `${px(MAP_TITLE_FONT_PX)}px "Pixelify Sans"`;
   ctx.textAlign = 'left';
   ctx.fillText('map', mapX, panelY + px(MAP_HEADER) - px(12));
-  ctx.font = `${px(MAP_INFO_FONT_PX)}px Ticketing`;
+  ctx.font = `${px(MAP_INFO_FONT_PX)}px "Pixelify Sans"`;
   ctx.textAlign = 'right';
   ctx.fillText(`chunk ${cur.cx}, ${cur.cy}  ·  x ${Math.round(localPlayer.x)}  y ${Math.round(localPlayer.y)}`,
     mapX + side, panelY + px(MAP_HEADER) - px(14));
@@ -4198,7 +4702,7 @@ function drawWorldMap() {
     const lines = [`chunk ${hcx}, ${hcy}`, `x ${b.x0}…${b.x1}  y ${b.y0}…${b.y1}`];
     const hoverBiome = getBiomeForChunk(hcx, hcy);
     if (hoverBiome.name) lines.push(hoverBiome.name);
-    ctx.font = `${px(MAP_TIP_FONT_PX)}px Ticketing`;
+    ctx.font = `${px(MAP_TIP_FONT_PX)}px "Pixelify Sans"`;
     const lh = px(MAP_TIP_FONT_PX) + px(4), padT = px(8);
     const tw = Math.max(...lines.map(l => ctx.measureText(l).width)) + padT * 2, th = lh * lines.length + padT * 2 - px(4);
     let tx = Math.round(mouseX + px(16)), ty = Math.round(mouseY + px(16));

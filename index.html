@@ -6,9 +6,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <style>
         @font-face {
-            font-family: 'Ticketing';
-            src: url('/fonts/Ticketing.woff2') format('woff2'),
-                 url('/fonts/Ticketing.ttf') format('truetype');
+            font-family: 'Pixelify Sans';
+            src: url('/fonts/PixelifySans.woff2') format('woff2');
+            unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+            font-weight: normal;
+        }
+        @font-face {
+            font-family: 'Pixelify Sans';
+            src: url('/fonts/PixelifySans-ext.woff2') format('woff2');
+            unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+            font-weight: normal;
+        }
+        @font-face {
+            font-family: 'Pixelify Sans';
+            src: url('/fonts/PixelifySans-cyrillic.woff2') format('woff2');
+            unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
             font-weight: normal;
         }
 
@@ -19,7 +31,8 @@
             padding: 0;
             background: #000;
             overflow: hidden;
-            font-family: 'Ticketing', system-ui, sans-serif;
+            font-variant-ligatures: none;
+            font-family: 'Pixelify Sans', system-ui, sans-serif;
         }
 
         canvas { display: block; cursor: url('/textures/particles/cursor.svg') 16 16, crosshair; }
@@ -38,8 +51,8 @@
             width: 64px;
             height: 64px;
             background: #000;
-            border: 4px solid #fff;
-            border-radius: 8px;
+            border: 3px solid #fff;
+            border-radius: 14px;
             cursor: pointer;
             display: flex;
             align-items: center;
@@ -66,7 +79,7 @@
         #menu > * { pointer-events: all; }
 
         .game-title {
-            font-family: 'Ticketing', monospace;
+            font-family: 'Pixelify Sans', monospace;
             font-size: 56px;
             font-weight: normal;
             color: #fff;
@@ -89,7 +102,7 @@
             border: 3px solid #fff;
             border-radius: 6.5px;
             color: #fff;
-            font-family: 'Ticketing', monospace;
+            font-family: 'Pixelify Sans', monospace;
             font-size: 48px;
             line-height: 1;
             outline: none;
@@ -100,7 +113,7 @@
             position: absolute;
             bottom: 8px;
             left: 8px;
-            font-family: 'Ticketing', monospace;
+            font-family: 'Pixelify Sans', monospace;
             font-size: 20px;
             color: rgba(255,255,255,0.35);
             pointer-events: none;
@@ -120,7 +133,7 @@
             border: 3px solid #fff;
             border-radius: 6.5px;
             color: #fff;
-            font-family: 'Ticketing', monospace;
+            font-family: 'Pixelify Sans', monospace;
             font-size: 48px;
             letter-spacing: 1px;
             cursor: pointer;
@@ -204,7 +217,7 @@
             border: 1px solid rgba(255,255,255,0.18);
             border-radius: 8px;
             color: rgba(255,255,255,0.5);
-            font-family: 'Ticketing', system-ui, sans-serif;
+            font-family: 'Pixelify Sans', system-ui, sans-serif;
             font-size: 13px;
             cursor: pointer;
             transition: all 0.15s;
@@ -217,7 +230,7 @@
 
         .account-title {
             margin: 0 0 4px;
-            font-family: 'Ticketing', monospace;
+            font-family: 'Pixelify Sans', monospace;
             font-size: 18px;
             font-weight: normal;
             color: #fff;
@@ -240,7 +253,7 @@
             padding: 8px 0;
         }
         .account-username {
-            font-family: 'Ticketing', monospace;
+            font-family: 'Pixelify Sans', monospace;
             font-size: 20px;
             color: #fff;
         }
@@ -269,7 +282,7 @@
             border: 1px solid rgba(255,255,255,0.2);
             border-radius: 10px;
             color: #fff;
-            font-family: 'Ticketing', system-ui, sans-serif;
+            font-family: 'Pixelify Sans', system-ui, sans-serif;
             font-size: 15px;
             outline: none;
         }
@@ -283,7 +296,7 @@
             border: none;
             border-radius: 10px;
             color: #000;
-            font-family: 'Ticketing', monospace;
+            font-family: 'Pixelify Sans', monospace;
             font-size: 16px;
             letter-spacing: 4px;
             cursor: pointer;
@@ -299,23 +312,15 @@
 <div id="menu-topleft">
     <!-- Account -->
     <button class="icon-btn" id="btn-account">
-        <svg width="40" height="40" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M16 40L24 32H40L48 40L56 56H8L16 40Z" fill="white"/>
-            <circle cx="32" cy="24" r="14" fill="white" stroke="black" stroke-width="4"/>
-        </svg>
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>
     </button>
     <!-- Settings -->
     <button class="icon-btn" id="btn-settings">
-        <svg width="40" height="40" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M8 28H16L18 24L12 18L15 15L18 12L24 18L28 16V8H36V16L40 18L46 12L49 15L52 18L46 24L48 28H56V36H48L46 40L52 46L49 49L46 52L40 46L36 48V56H28V48L24 46L18 52L15 49L12 46L18 40L16 36H8V28Z" fill="white"/>
-            <circle cx="32" cy="32" r="8" fill="black"/>
-        </svg>
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>
     </button>
     <!-- Discord -->
     <a class="icon-btn" id="btn-discord" href="#" target="_blank">
-        <svg width="36" height="36" viewBox="0 0 71 55" fill="white" xmlns="http://www.w3.org/2000/svg">
-            <path d="M60.1 4.9A58.5 58.5 0 0 0 45.8.9a.2.2 0 0 0-.2.1 40.7 40.7 0 0 0-1.8 3.7 54 54 0 0 0-16.2 0A37.7 37.7 0 0 0 25.7 1a.2.2 0 0 0-.2-.1A58.3 58.3 0 0 0 11.2 4.9a.2.2 0 0 0-.1.1C1.6 18.7-1 32.2.3 45.5a.2.2 0 0 0 .1.2 58.8 58.8 0 0 0 17.7 9 .2.2 0 0 0 .2-.1 42 42 0 0 0 3.6-5.9.2.2 0 0 0-.1-.3 38.7 38.7 0 0 1-5.5-2.6.2.2 0 0 1 0-.4l1.1-.8a.2.2 0 0 1 .2 0c11.5 5.3 24 5.3 35.4 0a.2.2 0 0 1 .2 0l1.1.8a.2.2 0 0 1 0 .4 36 36 0 0 1-5.5 2.6.2.2 0 0 0-.1.3 47.1 47.1 0 0 0 3.6 5.9.2.2 0 0 0 .2.1 58.6 58.6 0 0 0 17.8-9 .2.2 0 0 0 .1-.2c1.5-15.5-2.5-29-10.6-41a.2.2 0 0 0-.1 0zM23.7 37.3c-3.5 0-6.4-3.2-6.4-7.2s2.8-7.2 6.4-7.2c3.6 0 6.5 3.3 6.4 7.2 0 4-2.8 7.2-6.4 7.2zm23.6 0c-3.5 0-6.4-3.2-6.4-7.2s2.8-7.2 6.4-7.2c3.6 0 6.5 3.3 6.4 7.2 0 4-2.8 7.2-6.4 7.2z"/>
-        </svg>
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M5 5h14a2.5 2.5 0 0 1 2.5 2.5v8A2.5 2.5 0 0 1 19 18h-8l-4.5 3.5V18H5a2.5 2.5 0 0 1-2.5-2.5v-8A2.5 2.5 0 0 1 5 5z"/><circle cx="9" cy="11.5" r="1.2" fill="white"/><circle cx="15" cy="11.5" r="1.2" fill="white"/></svg>
     </a>
 </div>
 
