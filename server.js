@@ -504,8 +504,6 @@ const ROCK_KINDS = {
               xpMult: EXPLOSION_CONFIG.fragmentLootMult, collisionDamageMult: 1 },
   xp:     { dir: 'xporerocks', sizeWeight: () => 1,        hpMult: 2, massMult: 3, goldMult: 0, xpMult: 3, collisionDamageMult: 1 },
   gold:   { dir: 'goldrocks',  sizeWeight: () => 1,        hpMult: 2, massMult: 4, goldMult: 3, xpMult: 1, collisionDamageMult: 1.5 },
-  // Derelict ships (salvage): tough, heavy, rich; the player who finishes one also gets a drone part.
-  wreck:  { dir: 'wrecks',     sizeWeight: () => 1,        hpMult: 4, massMult: 6, goldMult: 5, xpMult: 5, collisionDamageMult: 1 },
 };
 
 // BASE spawn chance per rock roll in the neutral zone. Env overrides for testing:
@@ -516,16 +514,15 @@ function envChance(name, fallback) {
 }
 const XP_ROCK_BASE   = envChance('XP_ROCK_CHANCE', 0.05);
 const GOLD_ROCK_BASE = envChance('GOLD_ROCK_CHANCE', 0.05);
-const WRECK_CHANCE   = envChance('WRECK_CHANCE', 0.008); // derelict ships, every biome
 
 // The one place that decides what spawns where, keyed by the biome at the spawn position:
 //   chances:   kind → chance per spawn roll; 'normal' takes the remainder.
 //   xpCluster: an xp roll spawns a cluster, [size, probability] (null = no xp rocks there). A cluster
 //              needs cap room for its smallest size and is clipped to the room left.
 const ROCK_SPAWN_TABLE = {
-  wasteland: { chances: { xp: XP_ROCK_BASE,     gold: GOLD_ROCK_BASE, wreck: WRECK_CHANCE },     xpCluster: [[1, 0.6], [2, 0.3], [3, 0.1]] },
-  ember:     { chances: { xp: 0,                gold: 2 * GOLD_ROCK_BASE, explosion: EXPLOSION_CONFIG.spawnShare, wreck: WRECK_CHANCE }, xpCluster: null },
-  frost:     { chances: { xp: 2 * XP_ROCK_BASE, gold: 0, crystal: CRYSTAL_CONFIG.spawnShare, wreck: WRECK_CHANCE }, xpCluster: [[2, 0.6], [3, 0.3], [4, 0.1]] },
+  wasteland: { chances: { xp: XP_ROCK_BASE,     gold: GOLD_ROCK_BASE},     xpCluster: [[1, 0.6], [2, 0.3], [3, 0.1]] },
+  ember:     { chances: { xp: 0,                gold: 2 * GOLD_ROCK_BASE, explosion: EXPLOSION_CONFIG.spawnShare}, xpCluster: null },
+  frost:     { chances: { xp: 2 * XP_ROCK_BASE, gold: 0, crystal: CRYSTAL_CONFIG.spawnShare}, xpCluster: [[2, 0.6], [3, 0.3], [4, 0.1]] },
 };
 for (const [biome, { chances }] of Object.entries(ROCK_SPAWN_TABLE)) { // big test overrides: keep each biome's sum ≤ 1
   const sum = Object.values(chances).reduce((a, c) => a + c, 0);
@@ -1152,7 +1149,6 @@ function makeRock(kindId, tex, x, y, biome) {
   const rock = { id: nextRockId++, kind: kindId, biome, x, y, r, mass, texturePath: tex.path, maxHp, hp: maxHp, vx: 0, vy: 0, angle };
   if (kindId === 'crystal') rock.crystals = placeCrystals(tex);
   if (kindId === 'explosion') rock.slots = placeExplosionSlots(tex);
-  if (kindId === 'wreck') rock.guardPending = Math.random() < WRECK_GUARD_CHANCE; // guards arrive on the next pirate pass
   attachRockShape(rock, tex);
   return rock;
 }
@@ -1416,45 +1412,9 @@ function queueHit(x, y, targetType, targetId, dirX, dirY, bulletType) {
 }
 
 // Remove a rock (loot + replacement anywhere in the world), announcing it with impact point (hx, hy).
-// Wreck salvage: the player who finished it (or the nearest one) gets a drone part, which upgrades their
-// lowest-tier drone for free; with nothing to upgrade it pays WRECK_PART_GOLD instead.
-const WRECK_GUARD_CHANCE = 0.5;
-const WRECK_PART_GOLD = 150;
-function salvageWreck(rock) {
-  let p = rock.lastHitBy != null && simTime() - rock.lastHitAt < 5 ? players.get(rock.lastHitBy) : null;
-  if (!p) {
-    let best = 900;
-    for (const q of nearby(playerIndex, rock.x, rock.y, 900)) {
-      const d = torusDist(q.x, q.y, rock.x, rock.y);
-      if (!q.dead && d < best) { best = d; p = q; }
-    }
-  }
-  if (!p || p.dead) return;
-  const d = p.drones.filter(x => x.tier < 3).sort((a, b) => a.tier - b.tier)[0];
-  if (d) {
-    d.tier++;
-    if (d.rebuild <= 0) d.hp = dv(p, d, 'hp');
-    pushFeed(shipLabel(p), ' salvaged a wreck · ', [`${d.type} drone → tier ${d.tier}`, DRONE_TYPES[d.type].color]);
-  } else {
-    p.gemCount += WRECK_PART_GOLD;
-    pushFeed(shipLabel(p), ' salvaged a wreck · ', [`+${WRECK_PART_GOLD} gold`, '#f0b33a']);
-  }
-}
-
-// Guards for new wrecks: a pirate group of the wreck's biome next to it (not respawned when killed).
-function spawnWreckGuards() {
-  for (const rock of rocks) {
-    if (rock.kind !== 'wreck' || !rock.guardPending) continue;
-    rock.guardPending = false;
-    const a = Math.random() * Math.PI * 2, d = rock.r + 260;
-    spawnPirateGroup(wrapX(rock.x + Math.cos(a) * d), wrapY(rock.y + Math.sin(a) * d), true, rock.biome);
-  }
-}
-
 function destroyRock(rock, hx, hy) {
   if (rock.removed) return;
   dropRockLoot(rock);
-  if (rock.kind === 'wreck') salvageWreck(rock);
   brokenRockQueue.push({
     id: rock.id,
     x: Math.round(rock.x), y: Math.round(rock.y), r: rock.r,
@@ -1884,13 +1844,6 @@ wss.on('connection', (ws, req) => {
         } else if (msg.code === 'gotolvl' && DEV_CHEATS) {
           // Dev only: jump straight to the tier-1 class level.
           setPlayerLevel(player, Math.min(...CLASS_TREE.filter(c => c.fromClass === 'basic').map(c => c.level)));
-        } else if (msg.code === 'wreck' && DEV_CHEATS) {
-          // Dev only: a wreck 450 units ahead (no guards), to test salvage.
-          const k = ROCK_KINDS.wreck, tex = pickRockTexture(k);
-          const x = wrapX(player.x + Math.cos(player.angle) * 450), y = wrapY(player.y + Math.sin(player.angle) * 450);
-          const rock = makeRock('wreck', tex, x, y, getBiomeAt(x, y).id);
-          rock.guardPending = false; rock.extra = true;
-          addRock(rock);
         } else if (msg.code === 'die' && DEV_CHEATS) {
           killPlayer(player); // dev only: test the death penalty
         }
@@ -3483,7 +3436,7 @@ function tick() {
   if (physTick % TICK_RATE === 0) updateLeaderboard();
   separateDrones();
   updatePirates();
-  if (physTick % TICK_RATE === 0) { managePirates(); spawnWreckGuards(); }
+  if (physTick % TICK_RATE === 0) managePirates();
   updateRocks();
   checkRockRockCollisions();
   updateBullets();

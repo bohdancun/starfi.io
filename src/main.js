@@ -1320,7 +1320,7 @@ function sendUpgrade(statId) {
 
 // --- Cheat codes ---
 // 'gotolvl' (dev builds only; the server also refuses it when NODE_ENV=production) → level 15.
-const CHEATS = import.meta.env.DEV ? ['hesoyam', 'gotolvl', 'wreck'] : ['hesoyam', 'wreck']; // 'wreck' works only when the server isn't in production mode
+const CHEATS = import.meta.env.DEV ? ['hesoyam', 'gotolvl'] : ['hesoyam'];
 let cheatBuffer = '';
 window.addEventListener('keypress', e => {
   if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
@@ -3141,7 +3141,7 @@ function drawMinimap() {
     const [sx, sy] = toMini(rock.x, rock.y);
     if (!inside(sx, sy)) continue;
     const rr = Math.min(6, Math.max(2, rock.r * scale));
-    ctx.fillStyle = (rock.texturePath || '').startsWith('goldrocks') ? '#f0b33a' : (rock.texturePath || '').startsWith('wrecks') ? '#9fb3d1' : 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = (rock.texturePath || '').startsWith('goldrocks') ? '#f0b33a' : 'rgba(255,255,255,0.85)';
     ctx.beginPath();
     ctx.arc(sx, sy, rr, 0, Math.PI * 2);
     ctx.fill();
@@ -4944,7 +4944,7 @@ function drawWorldMap() {
   const mapScale = side / WORLD_W;
   for (const rock of serverRocks) {
     if (rock.k === 'xp') continue;
-    ctx.fillStyle = (rock.texturePath || '').startsWith('goldrocks') ? '#f0b33a' : (rock.texturePath || '').startsWith('wrecks') ? '#9fb3d1' : 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = (rock.texturePath || '').startsWith('goldrocks') ? '#f0b33a' : 'rgba(255,255,255,0.85)';
     ctx.beginPath();
     ctx.arc(toMapX(rock.x), toMapY(rock.y), Math.max(MAP_ROCK_MIN_R, rock.r * mapScale), 0, Math.PI * 2);
     ctx.fill();
