@@ -999,6 +999,15 @@ function splitDenoms(total) {
   return out;
 }
 
+// Pieces for a pile worth `total`: normal change up to maxPieces; beyond that, maxPieces heavier pieces
+// that look like the biggest coin/orb ({ value, denom }).
+function pilePieces(total, maxPieces = Infinity) {
+  const top = Math.max(...PICKUP_DENOMS);
+  if (total <= top * maxPieces) return splitDenoms(total).map(v => ({ value: v, denom: v }));
+  const each = Math.floor(total / maxPieces);
+  return Array.from({ length: maxPieces }, (_, i) => ({ value: each + (i === 0 ? total - each * maxPieces : 0), denom: top }));
+}
+
 const PLAYER_COLORS = [
   '#ef4444', '#f97316', '#eab308', '#22c55e',
   '#06b6d4', '#3b82f6', '#a855f7', '#ec4899',
@@ -1304,29 +1313,29 @@ function serializeRock(rock) {
 }
 
 // Gold coins worth totalGold in total, split 5/3/1; each coin gets a random texture of its denomination.
-function spawnCoinsAt(x, y, totalGold) {
-  for (const value of splitDenoms(totalGold)) {
+function spawnCoinsAt(x, y, totalGold, maxPieces = Infinity, spread = 1) {
+  for (const { value, denom } of pilePieces(totalGold, maxPieces)) {
     const angle = Math.random() * Math.PI * 2;
-    const speed = rand(40, 140);
-    const { tex, r } = pickPickupTexture('gold', value);
+    const speed = rand(40, 140) * spread;
+    const { tex, r } = pickPickupTexture('gold', denom);
     const g = { id: nextGemId++, x, y, r,
       vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
-      life: GEM_DESPAWN, value, tex, rot: randomRot() };
+      life: GEM_DESPAWN, value, denom, tex, rot: randomRot() };
     gems.push(g);
     gemIndex.insert(g);
   }
 }
 
 // XP drops worth `amount` in total, split 5/3/1; each drop gets a random texture of its denomination.
-function spawnXpAt(x, y, amount) {
-  for (const value of splitDenoms(amount)) {
+function spawnXpAt(x, y, amount, maxPieces = Infinity, spread = 1) {
+  for (const { value, denom } of pilePieces(amount, maxPieces)) {
     const angle = Math.random() * Math.PI * 2;
-    const speed = rand(30, 100);
-    const { tex, r } = pickPickupTexture('xp', value);
+    const speed = rand(30, 100) * spread;
+    const { tex, r } = pickPickupTexture('xp', denom);
     const d = {
       id: nextXpId++, x, y, r,
       vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
-      life: XP_DESPAWN, value, tex, rot: randomRot(),
+      life: XP_DESPAWN, value, denom, tex, rot: randomRot(),
     };
     xpDrops.push(d);
     xpIndex.insert(d);
@@ -1602,13 +1611,21 @@ function killPlayer(p, hx = p.x, hy = p.y) {
   p.dead = true;
   p.hp = 0;
   p.respawnTimer = RESPAWN_TIME;
-  const drop = Math.min(10, Math.floor(p.gemCount / 2));
-  p.gemCount = Math.floor(p.gemCount / 2);
-  if (drop > 0) spawnCoinsAt(p.x, p.y, drop);
-  const xpDrop = Math.floor(p.xpCount / 2);
-  if (xpDrop > 0) spawnXpAt(p.x, p.y, xpDrop);
-  p.xpCount = Math.floor(p.xpCount / 2);
+  // Death costs half your gold and half your XP: both drop where you died for anyone to pick up.
+  // XP loss lowers your level; upgrades are re-chosen on respawn (see respawnPlayer).
+  const goldDrop = Math.floor(p.gemCount / 2);
+  p.gemCount -= goldDrop;
+  if (goldDrop > 0) spawnCoinsAt(p.x, p.y, goldDrop, DEATH_DROP_MAX_PIECES, 1.6);
+  const xpDrop = Math.floor((p.totalXpEarned || 0) / 2);
+  p.totalXpEarned = (p.totalXpEarned || 0) - xpDrop;
+  p.xpCount = Math.floor((p.xpCount || 0) / 2);
+  p.level = getLevel(p.totalXpEarned);
+  if (xpDrop > 0) spawnXpAt(p.x, p.y, xpDrop, DEATH_DROP_MAX_PIECES, 1.6);
 }
+const DEATH_DROP_MAX_PIECES = 60; // per kind; bigger drops use heavier pieces
+
+// Upgrade points a player has earned by reaching `level` (same award levels as leveling up).
+const pointsForLevel = level => { let n = 0; for (let l = 2; l <= level; l++) if (AWARD_LEVELS.has(l)) n++; return n; };
 
 // --- Class upgrades (tree in shared/classes.js) ---
 
@@ -1650,6 +1667,9 @@ function respawnPlayer(p) {
   p.dead = false;
   p.droneHomeOnRespawn = true;
   p.shipType = 'basic';
+  // Fresh build: all stat upgrades refunded as points for the (possibly lower) level, to choose again.
+  p.upgrades = Object.fromEntries(UPGRADE_IDS.map(k => [k, 0]));
+  p.upgradePoints = pointsForLevel(p.level);
   p.pendingClasses = null;
   const stats = computeStats(p);
   p.hp = stats.maxHp;
@@ -1754,8 +1774,8 @@ wss.on('connection', (ws, req) => {
     droneTypes: DRONE_TYPES_CLIENT, droneOrder: DRONE_ORDER, droneKeys: DRONE_KEYS, droneSlots: DRONE_SLOTS,
     shipTextureScale: SHIP_TEXTURE_SCALE,
     playerSizeScale: PLAYER_SIZE_SCALE,
-    gems: nearby(gemIndex, player.x, player.y, sendRange(player)).map(g => ({ id: g.id, x: g.x, y: g.y, r: g.r, v: g.value, tex: g.tex, rot: g.rot })),
-    xpDrops: nearby(xpIndex, player.x, player.y, sendRange(player)).map(x => ({ id: x.id, x: x.x, y: x.y, r: x.r, v: x.value, tex: x.tex, rot: x.rot })),
+    gems: nearby(gemIndex, player.x, player.y, sendRange(player)).map(g => ({ id: g.id, x: g.x, y: g.y, r: g.r, v: g.value, d: g.denom, tex: g.tex, rot: g.rot })),
+    xpDrops: nearby(xpIndex, player.x, player.y, sendRange(player)).map(x => ({ id: x.id, x: x.x, y: x.y, r: x.r, v: x.value, d: x.denom, tex: x.tex, rot: x.rot })),
     pickupTextures: PICKUP_TEXTURES_CLIENT,
     shapeTextures: SHAPE_TEXTURES_CLIENT,
     crystals: CRYSTAL_CLIENT,
@@ -1792,6 +1812,8 @@ wss.on('connection', (ws, req) => {
         } else if (msg.code === 'gotolvl' && DEV_CHEATS) {
           // Dev only: jump straight to the tier-1 class level.
           setPlayerLevel(player, Math.min(...CLASS_TREE.filter(c => c.fromClass === 'basic').map(c => c.level)));
+        } else if (msg.code === 'die' && DEV_CHEATS) {
+          killPlayer(player); // dev only: test the death penalty
         }
       } else if (msg.type === 'upgrade') {
         const stat = msg.stat;
@@ -3362,9 +3384,9 @@ function tick() {
     if (sendSlow) {
       msg.rocks = nearby(rockIndex, p.x, p.y, range).map(serializeRock);
       msg.gems = nearby(gemIndex, p.x, p.y, range)
-        .map(g => ({ id: g.id, x: g.x, y: g.y, r: g.r, vx: g.vx, vy: g.vy, v: g.value, tex: g.tex, rot: g.rot }));
+        .map(g => ({ id: g.id, x: g.x, y: g.y, r: g.r, vx: g.vx, vy: g.vy, v: g.value, d: g.denom, tex: g.tex, rot: g.rot }));
       msg.xpDrops = nearby(xpIndex, p.x, p.y, range)
-        .map(x => ({ id: x.id, x: x.x, y: x.y, r: x.r, vx: x.vx, vy: x.vy, v: x.value, tex: x.tex, rot: x.rot }));
+        .map(x => ({ id: x.id, x: x.x, y: x.y, r: x.r, vx: x.vx, vy: x.vy, v: x.value, d: x.denom, tex: x.tex, rot: x.rot }));
     }
 
     const broken = brokenRockQueue.filter(e => torusDist(p.x, p.y, e.x, e.y) < range);

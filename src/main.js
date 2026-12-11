@@ -2409,7 +2409,7 @@ function handlePickupEvents(events) {
     if (ev.kind === 'xp' && ev.playerId === myId) xpBarPulseAge = 0;
     const x = item?.x ?? ev.x, y = item?.y ?? ev.y;
     if (!fxOnScreen(x, y)) continue;
-    const t = item ? pickupTexture(ev.kind, item.v, item.tex) : null;
+    const t = item ? pickupTexture(ev.kind, item.d ?? item.v, item.tex) : null;
     pushFx({ kind: 'pickup', layer: 'world', life: PICKUP_POP_TIME, x, y, playerId: ev.playerId,
       img: t?.img, w: t?.w ?? 12, h: t?.h ?? 12, rot: item?.rot || 0 });
   }
@@ -2757,7 +2757,7 @@ function drawGems(camX, camY) {
     if (sx < -margin || sx > viewW + margin || sy < -margin || sy > viewH + margin) continue;
 
     // Native texture size; fallback dot until the texture is known/loaded.
-    const t = pickupTexture('gold', g.v, g.tex);
+    const t = pickupTexture('gold', g.d ?? g.v, g.tex);
     if (t && t.img._loaded) {
       drawPickupImage(t, sx, sy, g.rot || 0);
     } else {
@@ -2779,7 +2779,7 @@ function drawXpDrops(camX, camY) {
     const margin = 40;
     if (sx < -margin || sx > viewW + margin || sy < -margin || sy > viewH + margin) continue;
 
-    const t = pickupTexture('xp', x.v, x.tex);
+    const t = pickupTexture('xp', x.d ?? x.v, x.tex);
     if (t && t.img._loaded) {
       drawPickupImage(t, sx, sy, x.rot || 0);
     } else {
@@ -3728,6 +3728,10 @@ function drawDeathScreen() {
     `Respawning in ${Math.ceil(Math.max(0, localPlayer.respawnTimer))}s...`,
     canvas.width / 2, canvas.height / 2 + 20 * s
   );
+  ctx.font = `${Math.round(15 * s)}px "Pixelify Sans"`;
+  ctx.fillStyle = "rgba(255,255,255,0.5)";
+  ctx.fillText("half your gold and xp dropped · you'll choose your upgrades again",
+    canvas.width / 2, canvas.height / 2 + 56 * s);
 
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
