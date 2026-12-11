@@ -211,7 +211,9 @@ const SHIP_TYPES = {
     name: 'Laser', texture: 'ships/laser/laser.svg', r: 30, maxHp: 110, regenRate: 6, regenDelay: 2.0,
     fireCooldown: 0.25, bulletSpeed: 1000, bulletDamage: 5, maxSpeed: 600, accel: 820, fwdDrag: 0.8, latDrag: 7.0, turnSpeed: 2.7,
     bodyDamageScale: 0.8, collisionShieldFrac: 0.05, collisionPunchMult: 1.0, damageMult: 0.9, viewFactor: 1.0, sendRange: 2000,
-    // A rapid stream of thin, fast, precise shots from the lens: reads as a steady beam.
+    // A steady beam from the lens while firing (see fireShipBeam). The gun's numbers set its damage per second
+    // (same as the old stream of thin shots) and, through bullet speed, its length.
+    beam: { len: 900, width: 8 },
     guns: [{ x: 64, y: 34, bullet: 'laser', cooldownMult: 0.25, damageMult: 0.45, speedMult: 2.2 }],
     engines: [{ x: 44, y: 110 }, { x: 84, y: 110 }],
   },
@@ -502,6 +504,8 @@ const ROCK_KINDS = {
               xpMult: EXPLOSION_CONFIG.fragmentLootMult, collisionDamageMult: 1 },
   xp:     { dir: 'xporerocks', sizeWeight: () => 1,        hpMult: 2, massMult: 3, goldMult: 0, xpMult: 3, collisionDamageMult: 1 },
   gold:   { dir: 'goldrocks',  sizeWeight: () => 1,        hpMult: 2, massMult: 4, goldMult: 3, xpMult: 1, collisionDamageMult: 1.5 },
+  // Derelict ships (salvage): tough, heavy, rich; the player who finishes one also gets a drone part.
+  wreck:  { dir: 'wrecks',     sizeWeight: () => 1,        hpMult: 4, massMult: 6, goldMult: 5, xpMult: 5, collisionDamageMult: 1 },
 };
 
 // BASE spawn chance per rock roll in the neutral zone. Env overrides for testing:
@@ -512,15 +516,16 @@ function envChance(name, fallback) {
 }
 const XP_ROCK_BASE   = envChance('XP_ROCK_CHANCE', 0.05);
 const GOLD_ROCK_BASE = envChance('GOLD_ROCK_CHANCE', 0.05);
+const WRECK_CHANCE   = envChance('WRECK_CHANCE', 0.008); // derelict ships, every biome
 
 // The one place that decides what spawns where, keyed by the biome at the spawn position:
 //   chances:   kind → chance per spawn roll; 'normal' takes the remainder.
 //   xpCluster: an xp roll spawns a cluster, [size, probability] (null = no xp rocks there). A cluster
 //              needs cap room for its smallest size and is clipped to the room left.
 const ROCK_SPAWN_TABLE = {
-  wasteland: { chances: { xp: XP_ROCK_BASE,     gold: GOLD_ROCK_BASE },     xpCluster: [[1, 0.6], [2, 0.3], [3, 0.1]] },
-  ember:     { chances: { xp: 0,                gold: 2 * GOLD_ROCK_BASE, explosion: EXPLOSION_CONFIG.spawnShare }, xpCluster: null },
-  frost:     { chances: { xp: 2 * XP_ROCK_BASE, gold: 0, crystal: CRYSTAL_CONFIG.spawnShare }, xpCluster: [[2, 0.6], [3, 0.3], [4, 0.1]] },
+  wasteland: { chances: { xp: XP_ROCK_BASE,     gold: GOLD_ROCK_BASE, wreck: WRECK_CHANCE },     xpCluster: [[1, 0.6], [2, 0.3], [3, 0.1]] },
+  ember:     { chances: { xp: 0,                gold: 2 * GOLD_ROCK_BASE, explosion: EXPLOSION_CONFIG.spawnShare, wreck: WRECK_CHANCE }, xpCluster: null },
+  frost:     { chances: { xp: 2 * XP_ROCK_BASE, gold: 0, crystal: CRYSTAL_CONFIG.spawnShare, wreck: WRECK_CHANCE }, xpCluster: [[2, 0.6], [3, 0.3], [4, 0.1]] },
 };
 for (const [biome, { chances }] of Object.entries(ROCK_SPAWN_TABLE)) { // big test overrides: keep each biome's sum ≤ 1
   const sum = Object.values(chances).reduce((a, c) => a + c, 0);
@@ -797,7 +802,7 @@ const DRONE_TYPES = {
              hp: [70, 100, 140], r: 14, accel: 1600, speed: 600, range: 620, fireCooldown: [0.5, 0.4, 0.32], damage: [9, 13, 18], bulletSpeed: 820,
              desc: 'shoots the nearest enemy, or wherever you shoot.' },
   laser:   { name: 'laser',   color: '#b78cff', texture: 'drones/laser.svg',   unlockLevel: 20, price: 360, upgrade: [540, 780],
-             hp: [70, 100, 140], r: 14, accel: 1400, speed: 560, range: 760, fireCooldown: [2.4, 2.0, 1.6], damage: [40, 58, 80], beamLen: 760,
+             hp: [70, 100, 140], r: 14, accel: 1400, speed: 560, range: [760, 900, 1050], fireCooldown: [2.4, 2.0, 1.6], damage: [40, 58, 80], beamLen: [760, 900, 1050], // range and beam grow per tier
              chargeTime: 0.5, beamTime: 0.4, // stop → aim (charge) → beam (stays put) → move again
              desc: 'stops, aims, then fires a beam through everything.' },
 };
@@ -814,12 +819,12 @@ for (const d of Object.values(DRONE_TYPES)) {
 }
 const DRONE_ORDER = ['mining', 'defence', 'attack', 'laser'];
 const DRONE_KEYS = ['Z', 'X', 'C', 'V']; // per dock slot
-const DRONE_REBUILD_TIME = 15; // s after a drone is destroyed
+
 const DRONE_SELL_REFUND = 0.5; // share of everything spent on a drone (buy + its upgrades) returned on delete
 const DRONE_TEXTURE_SCALE = 30 / 48; // drones are drawn 30 px wide
 const DRONE_TYPES_CLIENT = Object.fromEntries(Object.entries(DRONE_TYPES).map(([id, d]) => [id,
   { name: d.name, color: d.color, texture: d.texture, unlockLevel: d.unlockLevel, price: d.price, upgrade: d.upgrade, desc: d.desc, r: d.r,
-    beamTime: d.beamTime }]));
+    beamTime: d.beamTime, beamLen: d.beamLen }]));
 
 
 resolveShipGuns();
@@ -895,7 +900,8 @@ const PIRATE_TYPES = Object.fromEntries(PIRATE_CONFIG.textures.map((texture, i) 
 // Built after resolveShipGuns() so the muzzle offsets exist.
 const SHIP_TYPES_CLIENT = Object.fromEntries(Object.entries({ ...SHIP_TYPES, ...PIRATE_TYPES }).map(([id, t]) => [id, {
   name: t.name, texture: t.texture, r: t.r, viewFactor: t.viewFactor, texScale: t.texScale ?? SHIP_TEXTURE_SCALE,
-  guns: t.guns.map(g => ({ side: g.side, forward: g.forward, bullet: g.bullet })), // for muzzle flashes
+  guns: t.guns.map(g => ({ side: g.side, forward: g.forward, bullet: g.bullet, dir: g.dir || 0 })), // muzzle flashes, card previews
+  beam: t.beam || null, // laser ship: steady beam
   engines: (t.engines || []).map(e => ({ side: e.side, forward: e.forward })),      // for engine trails
 }]));
 
@@ -1146,6 +1152,7 @@ function makeRock(kindId, tex, x, y, biome) {
   const rock = { id: nextRockId++, kind: kindId, biome, x, y, r, mass, texturePath: tex.path, maxHp, hp: maxHp, vx: 0, vy: 0, angle };
   if (kindId === 'crystal') rock.crystals = placeCrystals(tex);
   if (kindId === 'explosion') rock.slots = placeExplosionSlots(tex);
+  if (kindId === 'wreck') rock.guardPending = Math.random() < WRECK_GUARD_CHANCE; // guards arrive on the next pirate pass
   attachRockShape(rock, tex);
   return rock;
 }
@@ -1378,6 +1385,25 @@ const brokenRockQueue = [];
 const hitQueue = [];    // { x, y, targetType: 'rock'|'player', targetId, dirX, dirY, b? (bullet type if not basic) }
 const pickupQueue = []; // { pickupId, kind: 'gold'|'xp', playerId, x, y }
 const playerDiedQueue = []; // { id, x, y, angle, vx, vy, shipType, color, hx, hy } — ship death shatter
+
+// Kill feed: short lines for everyone on the server. Each line is a list of parts [text, color|null].
+const feedQueue = [];
+const FEED_KILL_WINDOW = 3; // s: the last hitter within this long gets the credit
+const shipLabel = q => (q.isPirate ? ['a pirate', q.group?.tint || '#C8D2FF'] : [q.name || 'Player', q.color]);
+function pushFeed(...parts) { feedQueue.push(parts.map(p => (Array.isArray(p) ? p : [p, null]))); }
+function killerOf(q) {
+  if (q.lastHitBy == null || simTime() - q.lastHitAt > FEED_KILL_WINDOW) return null;
+  return players.get(q.lastHitBy) || pirates.get(q.lastHitBy) || null;
+}
+
+// Leaderboard: top 5 players by level (then XP), refreshed once a second.
+let leaderboard = [];
+function updateLeaderboard() {
+  leaderboard = [...players.values()]
+    .sort((a, b) => (b.level - a.level) || ((b.totalXpEarned || 0) - (a.totalXpEarned || 0)))
+    .slice(0, 5)
+    .map(q => ({ id: q.id, name: q.name || 'Player', color: q.color, level: q.level || 1 }));
+}
 const RAM_HIT_FX_MIN_IMPACT = 80; // px/s closing speed before a ram counts as a visible hit (avoids spam while resting)
 
 const round2 = v => Math.round(v * 100) / 100;
@@ -1390,9 +1416,45 @@ function queueHit(x, y, targetType, targetId, dirX, dirY, bulletType) {
 }
 
 // Remove a rock (loot + replacement anywhere in the world), announcing it with impact point (hx, hy).
+// Wreck salvage: the player who finished it (or the nearest one) gets a drone part, which upgrades their
+// lowest-tier drone for free; with nothing to upgrade it pays WRECK_PART_GOLD instead.
+const WRECK_GUARD_CHANCE = 0.5;
+const WRECK_PART_GOLD = 150;
+function salvageWreck(rock) {
+  let p = rock.lastHitBy != null && simTime() - rock.lastHitAt < 5 ? players.get(rock.lastHitBy) : null;
+  if (!p) {
+    let best = 900;
+    for (const q of nearby(playerIndex, rock.x, rock.y, 900)) {
+      const d = torusDist(q.x, q.y, rock.x, rock.y);
+      if (!q.dead && d < best) { best = d; p = q; }
+    }
+  }
+  if (!p || p.dead) return;
+  const d = p.drones.filter(x => x.tier < 3).sort((a, b) => a.tier - b.tier)[0];
+  if (d) {
+    d.tier++;
+    if (d.rebuild <= 0) d.hp = dv(p, d, 'hp');
+    pushFeed(shipLabel(p), ' salvaged a wreck · ', [`${d.type} drone → tier ${d.tier}`, DRONE_TYPES[d.type].color]);
+  } else {
+    p.gemCount += WRECK_PART_GOLD;
+    pushFeed(shipLabel(p), ' salvaged a wreck · ', [`+${WRECK_PART_GOLD} gold`, '#f0b33a']);
+  }
+}
+
+// Guards for new wrecks: a pirate group of the wreck's biome next to it (not respawned when killed).
+function spawnWreckGuards() {
+  for (const rock of rocks) {
+    if (rock.kind !== 'wreck' || !rock.guardPending) continue;
+    rock.guardPending = false;
+    const a = Math.random() * Math.PI * 2, d = rock.r + 260;
+    spawnPirateGroup(wrapX(rock.x + Math.cos(a) * d), wrapY(rock.y + Math.sin(a) * d), true, rock.biome);
+  }
+}
+
 function destroyRock(rock, hx, hy) {
   if (rock.removed) return;
   dropRockLoot(rock);
+  if (rock.kind === 'wreck') salvageWreck(rock);
   brokenRockQueue.push({
     id: rock.id,
     x: Math.round(rock.x), y: Math.round(rock.y), r: rock.r,
@@ -1569,6 +1631,7 @@ function serializeOther(p) {
     shipType: p.shipType, level: p.level || 1, totalXpEarned: p.totalXpEarned || 0,
     th: !p.dead && (p.input.thrust || 0) > 0 ? 1 : 0,
     dr: serializeDronesWorld(p),
+    lz: p.dead ? 0 : (p.lz || 0),
   };
 }
 
@@ -1585,6 +1648,7 @@ function serialize(p) {
     th: !p.dead && (p.input.thrust || 0) > 0 ? 1 : 0, // thrusting (engine trail)
     name: p.name || 'Player',
     dr: serializeDronesWorld(p),
+    lz: p.dead ? 0 : (p.lz || 0),
     drones: serializeDronesDock(p),
   };
 }
@@ -1603,6 +1667,10 @@ function sendRange(p) {
 // (hx, hy): the killing hit point, for the client's death shatter (ship center if unknown).
 function killPlayer(p, hx = p.x, hy = p.y) {
   if (p.dead) return;
+  const killer = killerOf(p);
+  if (killer && killer !== p) pushFeed(shipLabel(killer), ' destroyed ', shipLabel(p));
+  else pushFeed(shipLabel(p), ' was destroyed');
+  p.lastHitBy = null;
   p.fireRequested = false;
   playerDiedQueue.push({
     id: p.id, x: Math.round(p.x), y: Math.round(p.y), angle: Math.round(p.angle * 100) / 100,
@@ -1759,8 +1827,10 @@ wss.on('connection', (ws, req) => {
     : null;
 
   const colorParam = url.searchParams.get('color');
+  // Guests send their nickname; accounts use their username. Trimmed, printable, at most 16 chars.
+  const guestName = (url.searchParams.get('name') || '').replace(/[^\p{L}\p{N} _.\-]/gu, '').trim().slice(0, 16);
   const id = nextId++;
-  const player = createPlayer(ws, id, userId, username, savedData, colorParam);
+  const player = createPlayer(ws, id, userId, username || guestName || null, savedData, colorParam);
   players.set(id, player);
   playerIndex.insert(player);
 
@@ -1814,6 +1884,13 @@ wss.on('connection', (ws, req) => {
         } else if (msg.code === 'gotolvl' && DEV_CHEATS) {
           // Dev only: jump straight to the tier-1 class level.
           setPlayerLevel(player, Math.min(...CLASS_TREE.filter(c => c.fromClass === 'basic').map(c => c.level)));
+        } else if (msg.code === 'wreck' && DEV_CHEATS) {
+          // Dev only: a wreck 450 units ahead (no guards), to test salvage.
+          const k = ROCK_KINDS.wreck, tex = pickRockTexture(k);
+          const x = wrapX(player.x + Math.cos(player.angle) * 450), y = wrapY(player.y + Math.sin(player.angle) * 450);
+          const rock = makeRock('wreck', tex, x, y, getBiomeAt(x, y).id);
+          rock.guardPending = false; rock.extra = true;
+          addRock(rock);
         } else if (msg.code === 'die' && DEV_CHEATS) {
           killPlayer(player); // dev only: test the death penalty
         }
@@ -1880,8 +1957,14 @@ function updatePlayers() {
 
     const wantFire = p.input.shoot || p.fireRequested;
     const shipId = SHIP_TYPES[p.shipType] ? p.shipType : 'basic';
-    if (fireShipGuns(p, SHIP_TYPES, shipId, stats, wantFire)) {
-      p.fireRequested = false; // a latched tap has produced its volley
+    if (SHIP_TYPES[shipId].beam) {
+      fireShipBeam(p, shipId, stats, wantFire);
+      p.fireRequested = false;
+    } else {
+      p.lz = 0;
+      if (fireShipGuns(p, SHIP_TYPES, shipId, stats, wantFire)) {
+        p.fireRequested = false; // a latched tap has produced its volley
+      }
     }
     updateDrones(p, wantFire);
   }
@@ -1939,6 +2022,58 @@ function applyShipInput(p, stats) {
 // is drawn at), placed by the shared gunMuzzle() that the client's muzzle flash also uses.
 // Per gun: cooldown = max(0, cooldown - dt); fire only when it's 0, then set the full cooldown.
 // No accumulated credit, so no catch-up bursts; at most one bullet per gun per tick. Returns true if any fired.
+// Laser ship: a continuous beam from the gun's muzzle along its direction. It stops at the first rock or
+// enemy ship it touches and damages it every tick (damage per second = the gun's bullet damage ÷ its
+// cooldown, upgrades included). Length scales with the bullet-speed upgrade. p.lz = current length (0 = off).
+function fireShipBeam(p, shipId, stats, wantFire) {
+  const ship = SHIP_TYPES[shipId], g = ship.guns[0];
+  if (!wantFire) { p.lz = 0; return; }
+  const m = gunMuzzle(SHIP_TYPES, shipId, 0, p.x, p.y, p.angle);
+  const maxLen = ship.beam.len * (stats.bulletSpeed / ship.bulletSpeed);
+  const dps = stats.bulletDamage * g.damageMult * (ship.damageMult ?? 1) * PLAYER_DAMAGE_MULT / (stats.fireCooldown * g.cooldownMult);
+  const ux = Math.cos(m.angle), uy = Math.sin(m.angle);
+  // First thing along the ray (circle tests: rock body ~0.9 r, ship radius).
+  let bestT = maxLen, target = null, kind = null;
+  const mx = wrapX(m.x + ux * maxLen / 2), my = wrapY(m.y + uy * maxLen / 2);
+  const ray = (cx, cy, rad) => {
+    const dx = torusDelta(cx, m.x, WORLD_W), dy = torusDelta(cy, m.y, WORLD_H);
+    const along = dx * ux + dy * uy;
+    if (along < 0) return Infinity;
+    const off2 = dx * dx + dy * dy - along * along;
+    if (off2 > rad * rad) return Infinity;
+    return Math.max(0, along - Math.sqrt(rad * rad - off2));
+  };
+  for (const rock of rockIndex.query(mx, my, maxLen / 2 + MAX_ROCK_BOUND_R)) {
+    if (rock.removed) continue;
+    const t = ray(rock.x, rock.y, rock.r * 0.9);
+    if (t < bestT) { bestT = t; target = rock; kind = 'rock'; }
+  }
+  for (const q of shipsNear(mx, my, maxLen / 2 + MAX_SHIP_R)) {
+    if (q === p || q.dead) continue;
+    const t = ray(q.x, q.y, shipR(q));
+    if (t < bestT) { bestT = t; target = q; kind = 'ship'; }
+  }
+  p.lz = Math.round(bestT);
+  if (!target) return;
+  const hx = wrapX(m.x + ux * bestT), hy = wrapY(m.y + uy * bestT);
+  const dmg = dps * DT;
+  p.beamSpark = (p.beamSpark || 0) - DT;
+  const spark = p.beamSpark <= 0;
+  if (spark) p.beamSpark = 0.08;
+  if (kind === 'rock') {
+    if (spark) queueHit(hx, hy, 'rock', target.id, ux * 600, uy * 600, 'laser');
+    target.lastHitBy = p.id; target.lastHitAt = simTime();
+    target.hp -= dmg;
+    if (target.hp <= 0) destroyRock(target, hx, hy);
+  } else {
+    if (spark) queueHit(hx, hy, 'player', target.id, ux * 600, uy * 600, 'laser');
+    target.lastHitBy = p.id; target.lastHitAt = simTime();
+    target.hp = Math.max(0, target.hp - dmg);
+    target.regenCooldown = statsOf(target).regenDelay;
+    if (target.hp <= 0) killShip(target, hx, hy);
+  }
+}
+
 function fireShipGuns(p, shipTable, shipId, stats, wantFire) {
   const ship = shipTable[shipId];
   if (!p.gunCooldowns || p.gunCooldowns.length !== ship.guns.length) p.gunCooldowns = ship.guns.map(() => 0);
@@ -2098,6 +2233,7 @@ function updateBullets() {
       const hx = wrapX(rock.x + best.x);
       const hy = wrapY(rock.y + best.y);
       queueHit(hx, hy, 'rock', rock.id, b.vx, b.vy, b.type);
+      rock.lastHitBy = b.ownerId; rock.lastHitAt = simTime();
       rock.hp -= b.damage;
       hit = true;
       if (rock.hp <= 0) destroyRock(rock, hx, hy);
@@ -2118,6 +2254,7 @@ function updateBullets() {
           queueHit(hitX, hitY, 'player', p.id, b.vx, b.vy, b.type);
           const pStats = statsOf(p);
           if (p.isPirate && !b.ownerPirate) { p.lastHitBy = b.ownerId; p.lastHitAt = simTime(); }
+          else if (!p.isPirate) { p.lastHitBy = b.ownerId; p.lastHitAt = simTime(); } // for the kill feed
           p.hp = Math.max(0, p.hp - b.damage);
           p.regenCooldown = pStats.regenDelay;
           hit = true;
@@ -2576,8 +2713,11 @@ function managePirates() {
   }
 }
 
+const PIRATE_LOOT_MULT = 3; // pirates are worth 3× a medium rock (plus what they stole)
 function killPirate(p, hx = p.x, hy = p.y) {
   if (p.dead) return;
+  const killer = killerOf(p);
+  if (killer && !killer.isPirate) pushFeed(shipLabel(killer), ' destroyed ', shipLabel(p));
   p.dead = true;
   playerDiedQueue.push({ // same death shatter event as players (client looks the ship up by id)
     id: p.id, x: Math.round(p.x), y: Math.round(p.y), angle: Math.round(p.angle * 100) / 100,
@@ -2586,7 +2726,7 @@ function killPirate(p, hx = p.x, hy = p.y) {
   });
   // Base loot like a medium rock, plus everything it stole (normal 5/3/1 split).
   const base = rockLootValues('normal', PIRATE_CONFIG.lootBaseRockSize / 2);
-  const gold = stochRound(base.gold) + p.stolenGold, xp = stochRound(base.xp) + p.stolenXp;
+  const gold = stochRound(base.gold * PIRATE_LOOT_MULT) + p.stolenGold, xp = stochRound(base.xp * PIRATE_LOOT_MULT) + p.stolenXp;
   if (gold > 0) spawnCoinsAt(p.x, p.y, gold);
   if (xp > 0) spawnXpAt(p.x, p.y, xp);
   pirates.delete(p.id);
@@ -3181,6 +3321,7 @@ function fireBeam(p, d, a, len, damage, life) {
     if (Math.hypot(rx - cx, ry - cy) > rock.r * 0.9) continue;
     const hx = wrapX(x0 + cx), hy = wrapY(y0 + cy);
     queueHit(hx, hy, 'rock', rock.id, Math.cos(a) * 800, Math.sin(a) * 800, 'laser');
+    rock.lastHitBy = p.id; rock.lastHitAt = simTime();
     rock.hp -= damage;
     if (rock.hp <= 0) destroyRock(rock, hx, hy);
   }
@@ -3191,7 +3332,7 @@ function fireBeam(p, d, a, len, damage, life) {
     if (Math.hypot(qx - ex * t, qy - ey * t) > shipR(q)) continue;
     const hx = wrapX(x0 + ex * t), hy = wrapY(y0 + ey * t);
     queueHit(hx, hy, 'player', q.id, Math.cos(a) * 800, Math.sin(a) * 800, 'laser');
-    if (q.isPirate) { q.lastHitBy = p.id; q.lastHitAt = simTime(); }
+    q.lastHitBy = p.id; q.lastHitAt = simTime();
     q.hp = Math.max(0, q.hp - damage);
     q.regenCooldown = statsOf(q).regenDelay;
     if (q.hp <= 0) killShip(q, hx, hy);
@@ -3254,40 +3395,47 @@ function updateDrones(p, wantFire) {
     } else if (d.type === 'laser') {
       if (d.phase === 1) { // charging: stopped, tracking the target, then fire
         droneBrake(d, def);
-        const q = nearestEnemy(p, d.x, d.y, def.range);
+        const q = nearestEnemy(p, d.x, d.y, dv(p, d, 'range'));
         if (q) d.aim = Math.atan2(torusDelta(q.y, d.y, WORLD_H), torusDelta(q.x, d.x, WORLD_W));
         else if (wantFire) d.aim = aim;
         faceToward(d, d.aim, 14);
         d.phaseT -= DT;
         if (d.phaseT <= 0) {
           d.angle = d.aim;
-          fireBeam(p, d, d.aim, def.beamLen, dv(p, d, 'damage'), def.beamTime);
+          fireBeam(p, d, d.aim, dv(p, d, 'beamLen'), dv(p, d, 'damage'), def.beamTime);
           d.phase = 2; d.phaseT = def.beamTime;
         }
       } else if (d.phase === 2) { // beam visible: stay exactly where it started
         d.vx = 0; d.vy = 0;
         d.phaseT -= DT;
-        if (d.phaseT <= 0) { d.phase = 0; d.cooldown = dv(p, d, 'fireCooldown'); }
+        if (d.phaseT <= 0) { d.phase = 0; d.cooldown = dv(p, d, 'fireCooldown'); p.laserNextAt = simTime() + 0.15; }
       } else {
-        const q = nearestEnemy(p, anc.x, anc.y, def.range);
+        const q = nearestEnemy(p, anc.x, anc.y, dv(p, d, 'range'));
         const sa = p.angle - 2.0 - k * 0.6;
         const side = d.hold ? anc : { x: wrapX(p.x + Math.cos(sa) * 62), y: wrapY(p.y + Math.sin(sa) * 62) };
         droneSteer(d, def, side.x, side.y, def.speed);
         const a = q ? Math.atan2(torusDelta(q.y, d.y, WORLD_H), torusDelta(q.x, d.x, WORLD_W)) : wantFire ? aim : null;
         faceToward(d, a ?? p.angle);
-        if (a !== null && d.cooldown <= 0) { d.phase = 1; d.phaseT = def.chargeTime; d.aim = a; }
+        // Lasers fire in turn: a drone only starts aiming when none of your other lasers is aiming or firing.
+        const busy = p.drones.some(o => o !== d && o.type === 'laser' && o.phase !== 0);
+        if (a !== null && d.cooldown <= 0 && !busy && simTime() >= (p.laserNextAt || 0)) {
+          d.phase = 1; d.phaseT = def.chargeTime; d.aim = a;
+        }
       }
     }
     droneIntegrate(p, d, def);
   });
 }
 
+// A destroyed drone is gone for good (no rebuild): its slot frees up for a new purchase.
 function damageDrone(p, d, amount, x, y) {
-  if (d.rebuild > 0) return;
+  if (d.dead) return;
   d.hp -= amount;
   d.hitAt = simTime();
   if (d.hp <= 0) {
-    d.hp = 0; d.rebuild = DRONE_REBUILD_TIME; d.hold = false; d.phase = 0;
+    d.dead = true;
+    const i = p.drones.indexOf(d);
+    if (i >= 0) p.drones.splice(i, 1);
     playerDiedQueue.push({ drone: d.type, owner: p.id, x: Math.round(x), y: Math.round(y) });
   }
 }
@@ -3315,7 +3463,7 @@ function serializeDronesWorld(p) {
   for (const d of p.drones) {
     if (d.rebuild > 0) continue;
     out.push([d.uid, DRONE_ORDER.indexOf(d.type), round1(d.x), round1(d.y), Math.round(d.angle * 100) / 100,
-              Math.round(d.hp / dv(p, d, 'hp') * 100) / 100, d.phase]);
+              Math.round(d.hp / dv(p, d, 'hp') * 100) / 100, d.phase, d.tier]);
   }
   return out;
 }
@@ -3332,9 +3480,10 @@ function tick() {
   physTick++;
   updateAwakeRocks();
   updatePlayers();
+  if (physTick % TICK_RATE === 0) updateLeaderboard();
   separateDrones();
   updatePirates();
-  if (physTick % TICK_RATE === 0) managePirates();
+  if (physTick % TICK_RATE === 0) { managePirates(); spawnWreckGuards(); }
   updateRocks();
   checkRockRockCollisions();
   updateBullets();
@@ -3398,6 +3547,8 @@ function tick() {
     if (died.length) msg.playerDied = died;
     const blasts = blastQueue.filter(e => torusDist(p.x, p.y, e.x, e.y) < range + EXPLOSION_CONFIG.blastRadius);
     if (blasts.length) msg.blasts = blasts;
+    if (feedQueue.length) msg.feed = feedQueue;             // kill feed: everyone gets every line
+    if (physTick % TICK_RATE === 0) msg.lb = leaderboard;   // leaderboard once a second
     const beams = beamQueue.filter(e => torusDist(p.x, p.y, e.x, e.y) < range + 800);
     if (beams.length) msg.beams = beams;
 
@@ -3411,6 +3562,7 @@ function tick() {
   hitQueue.length = 0;
   pickupQueue.length = 0;
   playerDiedQueue.length = 0;
+  feedQueue.length = 0;
   blastQueue.length = 0;
   beamQueue.length = 0;
 }

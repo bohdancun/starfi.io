@@ -524,11 +524,11 @@ function drawBiomeParticles(sys, camX, camY) {
     const src = color ? coloredParticleImg(sys, p.img, color) : img;
     // World zoom × rotation about the particle's center, set directly (no save/restore, no allocations).
     const z = viewZoom, cos = Math.cos(p.rot) * z, sin = Math.sin(p.rot) * z;
-    ctx.setTransform(cos, sin, -sin, cos, sx * z, sy * z);
+    ctx.setTransform(cos * DPR, sin * DPR, -sin * DPR, cos * DPR, sx * z * DPR, sy * z * DPR);
     ctx.globalAlpha = alpha;
     ctx.drawImage(src, -w / 2, -h / 2, w, h);
   }
-  ctx.setTransform(viewZoom, 0, 0, viewZoom, 0, 0);
+  ctx.setTransform(viewZoom * DPR, 0, 0, viewZoom * DPR, 0, 0);
   ctx.globalAlpha = 1;
 }
 
@@ -552,13 +552,13 @@ const viewFactor = { value: 1, from: 1, to: 1, t: Infinity, init: false };
 const SIGHT_MULT = 1; // sight distance multiplier (the 0.5 zoom-in was reverted)
 function computeView() {
   const f = viewFactor.value * SIGHT_MULT;
-  let z = Math.min(canvas.width / (REF_VIEW_W * f), canvas.height / (REF_VIEW_H * f));
-  const halfDiag = Math.hypot(canvas.width, canvas.height) / (2 * z);
+  let z = Math.min(screenW / (REF_VIEW_W * f), screenH / (REF_VIEW_H * f));
+  const halfDiag = Math.hypot(screenW, screenH) / (2 * z);
   const cap = MAX_VIEW_HALF_DIAG * f;
   if (halfDiag > cap) z *= halfDiag / cap;
   viewZoom = z;
-  viewW = canvas.width / z;
-  viewH = canvas.height / z;
+  viewW = screenW / z;
+  viewH = screenH / z;
 }
 
 // Ease toward the local player's class view factor (snaps the first time a class is known).
@@ -577,9 +577,18 @@ function easeInOutCubic(t) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
+// High-DPI: the canvas backing store is DPR× the window size, and every transform is pre-multiplied by DPR, so
+// all drawing code keeps working in CSS pixels (screenW × screenH) while Retina screens get full resolution.
+const DPR = Math.min(2, window.devicePixelRatio || 1);
+let screenW = window.innerWidth, screenH = window.innerHeight;
 function resize() {
-  canvas.width = window.innerWidth;
-  canvas.height = window.innerHeight;
+  screenW = window.innerWidth;
+  screenH = window.innerHeight;
+  canvas.width = Math.round(screenW * DPR);
+  canvas.height = Math.round(screenH * DPR);
+  canvas.style.width = screenW + 'px';
+  canvas.style.height = screenH + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   computeView();
   initStars();
 }
@@ -809,6 +818,7 @@ function connectToGame(nickname) {
   const params   = new URLSearchParams();
   if (token) params.set('token', token);
   params.set('color', selectedColor);
+  params.set('name', localPlayer.nickname);
   if (DEBUG_HIT) params.set('debughit', '1');
   ws = new WebSocket(`${protocol}//${location.host}/ws?${params.toString()}`);
 
@@ -921,8 +931,8 @@ window.addEventListener("keyup", e => {
   if (e.key === ' ' && fireInput.release('space')) sendInputNow();
 });
 
-let mouseX = canvas.width / 2;
-let mouseY = canvas.height / 2;
+let mouseX = screenW / 2;
+let mouseY = screenH / 2;
 let rightMouseDown = false;
 // Fire state from all sources (mouse button + Space). Changes are sent immediately; see src/fireInput.js.
 const fireInput = new FireInput();
@@ -936,7 +946,7 @@ window.addEventListener("mousemove", e => {
   if (!(e.buttons & 1) && fireInput.release('mouse')) sendInputNow();
   mouseX = e.clientX;
   mouseY = e.clientY;
-  aimAngle = Math.atan2(mouseY - canvas.height / 2, mouseX - canvas.width / 2);
+  aimAngle = Math.atan2(mouseY - screenH / 2, mouseX - screenW / 2);
 });
 window.addEventListener("contextmenu", e => e.preventDefault());
 window.addEventListener("mousedown", e => {
@@ -1024,6 +1034,8 @@ function handleMessage(event) {
     if (msg.playerDied) handlePlayerDiedEvents(msg.playerDied);
     if (msg.blasts) handleBlastEvents(msg.blasts); // before positions update: shatter from our copy
     if (msg.beams) for (const b of msg.beams) droneBeams.push({ ...b, t0: performance.now() }); // b.life ms
+    if (msg.lb) leaderboardRows = msg.lb;
+    if (msg.feed) for (const parts of msg.feed) { killFeed.push({ parts, t0: performance.now() }); if (killFeed.length > 8) killFeed.shift(); }
     if (msg.rocks   !== undefined) { serverRocks = msg.rocks; syncRockAppearance(serverRocks); }
     if (msg.gems    !== undefined) serverGems    = msg.gems;
     if (msg.xpDrops !== undefined) serverXpDrops = msg.xpDrops || [];
@@ -1069,6 +1081,7 @@ function handleMessage(event) {
         localPlayer.shipType = p.shipType || 'basic';
         localPlayer.drones = p.drones || { slots: [], tiers: {} };
         localPlayer.dr = p.dr || [];
+        localPlayer.lz = p.lz || 0;
         if (p.name) localPlayer.name = p.name;
         if (p.dead) { localPlayer.vx = 0; localPlayer.vy = 0; }
       } else {
@@ -1199,7 +1212,7 @@ function update(dt) {
 
   // Right-mouse snaps heading toward cursor and drives forward
   if (rightMouseDown) {
-    aimAngle = Math.atan2(mouseY - canvas.height / 2, mouseX - canvas.width / 2);
+    aimAngle = Math.atan2(mouseY - screenH / 2, mouseX - screenW / 2);
   }
   // Turn toward target angle at turnSpeed rad/s — mirrors server updatePlayers logic exactly.
   const maxTurn = ts * dt;
@@ -1307,7 +1320,7 @@ function sendUpgrade(statId) {
 
 // --- Cheat codes ---
 // 'gotolvl' (dev builds only; the server also refuses it when NODE_ENV=production) → level 15.
-const CHEATS = import.meta.env.DEV ? ['hesoyam', 'gotolvl'] : ['hesoyam'];
+const CHEATS = import.meta.env.DEV ? ['hesoyam', 'gotolvl', 'wreck'] : ['hesoyam', 'wreck']; // 'wreck' works only when the server isn't in production mode
 let cheatBuffer = '';
 window.addEventListener('keypress', e => {
   if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
@@ -1439,25 +1452,30 @@ function drawShip(sx, sy, angle, color, shipId, flash = false, scale = 1, white 
   const drawH = Math.round((img.naturalHeight || r * 2 / ts) * ts);
 
   if (ready) {
-    if (shipOffscreen.width !== drawW || shipOffscreen.height !== drawH) {
-      shipOffscreen.width  = drawW;
-      shipOffscreen.height = drawH;
+    // Rasterize at the real on-screen resolution (zoom × DPR), then draw it down: crisp on every screen.
+    const K = Math.max(1, Math.min(4, Math.ceil(viewZoom * DPR * scale * 2) / 2));
+    const ow = Math.round(drawW * K), oh = Math.round(drawH * K);
+    if (shipOffscreen.width !== ow || shipOffscreen.height !== oh) {
+      shipOffscreen.width  = ow;
+      shipOffscreen.height = oh;
     }
-    shipOffCtx.clearRect(0, 0, drawW, drawH);
+    shipOffCtx.clearRect(0, 0, ow, oh);
+    shipOffCtx.imageSmoothingEnabled = true;
+    shipOffCtx.imageSmoothingQuality = 'high';
     shipOffCtx.globalCompositeOperation = 'source-over';
-    shipOffCtx.drawImage(img, 0, 0, drawW, drawH);
+    shipOffCtx.drawImage(img, 0, 0, ow, oh);
     shipOffCtx.globalCompositeOperation = 'multiply';
     shipOffCtx.fillStyle = color;
-    shipOffCtx.fillRect(0, 0, drawW, drawH);
+    shipOffCtx.fillRect(0, 0, ow, oh);
     // Clip tint back to original alpha so transparent areas stay transparent
     shipOffCtx.globalCompositeOperation = 'destination-in';
-    shipOffCtx.drawImage(img, 0, 0, drawW, drawH);
+    shipOffCtx.drawImage(img, 0, 0, ow, oh);
     const whiteA = Math.max(flash ? HIT_FLASH_ALPHA : 0, white);
     if (whiteA > 0) {
       // Hit flash (75%) or fading respawn silhouette: white over the silhouette only (source-atop keeps alpha).
       shipOffCtx.globalCompositeOperation = 'source-atop';
       shipOffCtx.fillStyle = `rgba(255,255,255,${whiteA.toFixed(3)})`;
-      shipOffCtx.fillRect(0, 0, drawW, drawH);
+      shipOffCtx.fillRect(0, 0, ow, oh);
     }
     shipOffCtx.globalCompositeOperation = 'source-over';
 
@@ -1466,7 +1484,9 @@ function drawShip(sx, sy, angle, color, shipId, flash = false, scale = 1, white 
     ctx.rotate(angle + Math.PI / 2);
     if (scale !== 1) ctx.scale(scale, scale);
     if (alpha !== 1) ctx.globalAlpha = alpha;
-    ctx.drawImage(shipOffscreen, -drawW / 2, -drawH / 2);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(shipOffscreen, -drawW / 2, -drawH / 2, drawW, drawH);
 
     // Biome tint on top of the player color (cached silhouette, only ever drawn from).
     const tint = objectTint();
@@ -1474,7 +1494,7 @@ function drawShip(sx, sy, angle, color, shipId, flash = false, scale = 1, white 
     if (silhouette) {
       ctx.save();
       ctx.globalAlpha = alpha * tint.alpha;
-      ctx.drawImage(silhouette, -drawW / 2, -drawH / 2);
+      ctx.drawImage(silhouette, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
     }
 
@@ -2157,7 +2177,7 @@ const SPARK_DRAG             = 6;     // 1/s
 
 // Muzzle flash, drawn in the gun's rotated frame: [width across the barrel, length forward] per frame.
 const MUZZLE_FLASH_FRAMES    = [[8, 8], [8, 16], [4, 8]];
-const MUZZLE_FLASH_TIME      = 0.08;  // s
+const MUZZLE_FLASH_TIME      = 0.14;  // s (rounded flame + ring, eased)
 const MUZZLE_SNIPER_MULT     = 1.5;   // sniper gun: bigger and longer
 const MUZZLE_MAX_DIST        = 150;   // a "new" bullet farther than this from its owner just entered view: no flash
 
@@ -2187,10 +2207,10 @@ const CHIP_INSET             = 0.6;   // chip center moved this × chip size ins
 // the ship's facing at spawn, is scattered around the engine point, drifts slowly in a random direction
 // (easing to a stop) and fades out smoothly (ease-out: quick dim, then a long tail).
 const TRAIL_CONFIG = {
-  size: 8,                    // world units, square side
-  spacing: 12,                // world units the engine travels between squares
-  life: 0.25,                 // s each square lives
-  maxAlpha: 0.6,              // opacity at spawn
+  size: 9,                    // world units, dot diameter at spawn (round dots, new style)
+  spacing: 9,                 // world units the engine travels between dots
+  life: 0.32,                 // s each dot lives
+  maxAlpha: 0.75,             // opacity at spawn
   fadePower: 2,               // alpha = maxAlpha × (1 − t)^fadePower, t = age / life (ease-out fade)
   sideSpread: 5,              // ± world units across the ship's facing at spawn
   forwardSpread: 3,           // ± world units along the ship's facing at spawn
@@ -2511,13 +2531,19 @@ function drawEngineTrails(camX, camY) {
     if (sx < -C.size || sx > viewW + C.size || sy < -C.size || sy > viewH + C.size) continue;
     const alpha = C.maxAlpha * Math.pow(1 - u, C.fadePower);
     if (!(alpha > 0)) continue;
-    const cos = Math.cos(q.angle) * z, sin = Math.sin(q.angle) * z;
-    ctx.setTransform(cos, sin, -sin, cos, sx * z, sy * z); // world zoom × rotation about the center
+    // Round dot that shrinks as it fades; the newest dots get a small white core.
+    const rad = half * Math.pow(1 - u, 0.6);
+    if (rad < 0.3) continue;
     ctx.globalAlpha = alpha;
     ctx.fillStyle = q.color;
-    ctx.fillRect(-half, -half, C.size, C.size);
+    ctx.beginPath(); ctx.arc(sx, sy, rad, 0, Math.PI * 2); ctx.fill();
+    if (u < 0.35) {
+      ctx.globalAlpha = alpha * (1 - u / 0.35);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(sx, sy, rad * 0.45, 0, Math.PI * 2); ctx.fill();
+    }
   }
-  ctx.setTransform(z, 0, 0, z, 0, 0);
+  ctx.setTransform(z * DPR, 0, 0, z * DPR, 0, 0);
   ctx.globalAlpha = 1;
 }
 
@@ -2646,15 +2672,24 @@ function drawFx(camX, camY, layer) {
       if (!m) continue;
       const [sx, sy] = toScreen(m.x, m.y);
       if (!visible(sx, sy)) continue;
-      const [fw, fl] = MUZZLE_FLASH_FRAMES[Math.min(MUZZLE_FLASH_FRAMES.length - 1, Math.floor(t * MUZZLE_FLASH_FRAMES.length))];
-      const w = Math.round(fw * e.mult), len = Math.round(fl * e.mult);
-      // Snap only the center, then draw in the gun's frame (texture-up = forward), so the shape is
-      // identical at every ship angle: a short flame from the muzzle out along the firing direction.
+      // New style: a rounded white flame that pops out and pulls back, a thin ring that grows and fades,
+      // and two tiny side sparks; drawn in the gun's frame (up = firing direction).
+      const k = e.mult, pop = Math.sin(Math.min(1, t) * Math.PI); // 0 → 1 → 0
+      const ease = 1 - (1 - t) * (1 - t);
       ctx.save();
-      ctx.translate(Math.round(sx), Math.round(sy));
+      ctx.translate(sx, sy);
       ctx.rotate(m.angle + Math.PI / 2);
+      ctx.lineCap = 'round';
+      const len = (6 + 14 * pop) * k, w = (5 + 4 * pop) * k;
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = w;
+      ctx.beginPath(); ctx.moveTo(0, -w / 2); ctx.lineTo(0, -len); ctx.stroke();
+      ctx.globalAlpha = (1 - t) * 0.9;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(0, -3 * k, (4 + 10 * ease) * k, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-w / 2, -len, w, len);
+      for (const side of [-1, 1]) {
+        ctx.beginPath(); ctx.arc(side * (5 + 9 * ease) * k, -(6 + 8 * ease) * k, 1.8 * k * (1 - t) + 0.6, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.restore();
 
     } else if (e.kind === 'chip') {
@@ -2836,8 +2871,9 @@ function drawBullets(camX, camY) {
       const color = b.ownerId === myId
         ? localPlayer.color
         : (remotePlayers.get(b.ownerId)?.color ?? '#ffffff');
+      const BK = Math.max(1, Math.min(4, Math.ceil(viewZoom * DPR * 2) / 2)); // raster at screen resolution
       const art = tintedBulletCanvas(img, (bulletTypes[b.t] || bulletTypes.basic).texture, color,
-        Math.max(1, Math.ceil(bw)), Math.max(1, Math.ceil(bh)));
+        Math.max(1, Math.ceil(bw * BK)), Math.max(1, Math.ceil(bh * BK)));
       ctx.save();
       ctx.translate(sx, sy);
       ctx.rotate((b.angle ?? 0) + Math.PI / 2);
@@ -3023,7 +3059,7 @@ function minimapCornerRect() {
   const { s } = layout();
   const size = Math.round(MINIMAP_SIZE * s * (1 + (MINIMAP_EXPANDED_SIZE_MULT - 1) * t));
   const m = HUD_CORNER_MARGIN * s;
-  return { x: Math.round(canvas.width - m - size), y: Math.round(canvas.height - m - size), size, t };
+  return { x: Math.round(screenW - m - size), y: Math.round(screenH - m - size), size, t };
 }
 
 // Current minimap rect, for drawing and click consumption: the corner rect, morphing into the full map's
@@ -3105,7 +3141,7 @@ function drawMinimap() {
     const [sx, sy] = toMini(rock.x, rock.y);
     if (!inside(sx, sy)) continue;
     const rr = Math.min(6, Math.max(2, rock.r * scale));
-    ctx.fillStyle = (rock.texturePath || '').startsWith('goldrocks') ? '#f0b33a' : 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = (rock.texturePath || '').startsWith('goldrocks') ? '#f0b33a' : (rock.texturePath || '').startsWith('wrecks') ? '#9fb3d1' : 'rgba(255,255,255,0.85)';
     ctx.beginPath();
     ctx.arc(sx, sy, rr, 0, Math.PI * 2);
     ctx.fill();
@@ -3664,13 +3700,13 @@ function drawHudPanel() {
 
   // Ship, lying at 45°, in the player's color; class name next to it.
   const shipId = localPlayer.shipType || C.fallbackClass;
-  const tinted = hudShipCanvas(shipId, localPlayer.color || '#ffffff', H.ship);
+  const tinted = hudShipCanvas(shipId, localPlayer.color || '#ffffff', H.ship * 3); // 3× raster, drawn down
   const scx = x0 + H.ship / 2, scy = py + H.pad + H.head / 2;
   if (tinted) {
     ctx.save();
     ctx.translate(scx, scy); ctx.rotate(H.tilt);
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(tinted, -tinted.width / 2, -tinted.height / 2);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(tinted, -tinted.width / 6, -tinted.height / 6, tinted.width / 3, tinted.height / 3);
     ctx.restore();
   }
   const name = (shipType(shipId)?.name || shipId).toLowerCase();
@@ -3715,25 +3751,25 @@ function drawDeathScreen() {
   // Dim the whole window; text centered.
   const { s } = layout();
   ctx.fillStyle = "rgba(0,0,0,0.6)";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, screenW, screenH);
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
   ctx.font = `bold ${Math.round(64 * s)}px "Pixelify Sans"`;
   ctx.fillStyle = "#ef4444";
-  ctx.fillText("YOU DIED", canvas.width / 2, canvas.height / 2 - 44 * s);
+  ctx.fillText("YOU DIED", screenW / 2, screenH / 2 - 44 * s);
 
   ctx.font = `${Math.round(24 * s)}px "Pixelify Sans"`;
   ctx.fillStyle = "rgba(255,255,255,0.8)";
   ctx.fillText(
     `Respawning in ${Math.ceil(Math.max(0, localPlayer.respawnTimer))}s...`,
-    canvas.width / 2, canvas.height / 2 + 20 * s
+    screenW / 2, screenH / 2 + 20 * s
   );
   ctx.font = `${Math.round(15 * s)}px "Pixelify Sans"`;
   ctx.fillStyle = "rgba(255,255,255,0.5)";
   ctx.fillText("half your gold and xp dropped · you'll choose your upgrades again",
-    canvas.width / 2, canvas.height / 2 + 56 * s);
+    screenW / 2, screenH / 2 + 56 * s);
 
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
@@ -3742,12 +3778,12 @@ function drawDeathScreen() {
 function drawConnecting() {
   const { s } = layout();
   ctx.fillStyle = "rgba(0,0,0,0.85)";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, screenW, screenH);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.font = `${Math.round(28 * s)}px "Pixelify Sans"`;
   ctx.fillStyle = "rgba(255,255,255,0.8)";
-  ctx.fillText("Connecting to server...", canvas.width / 2, canvas.height / 2);
+  ctx.fillText("Connecting to server...", screenW / 2, screenH / 2);
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
 }
@@ -3791,13 +3827,13 @@ countSaves(fadeCtx);
 function drawFaded(alpha, fn) {
   if (!(alpha > 0)) return;
   if (alpha >= 1) { fn(); return; }
-  if (fadeLayer.width !== canvas.width || fadeLayer.height !== canvas.height) {
-    fadeLayer.width = canvas.width;
-    fadeLayer.height = canvas.height;
+  if (fadeLayer.width !== screenW || fadeLayer.height !== screenH) {
+    fadeLayer.width = screenW;
+    fadeLayer.height = screenH;
   }
   const main = ctx, depth = ctxSaveDepth;
   ctx = fadeCtx;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
   ctx.clearRect(0, 0, fadeLayer.width, fadeLayer.height);
@@ -3808,7 +3844,7 @@ function drawFaded(alpha, fn) {
     ctx = main;
   }
   ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.globalAlpha = alpha;
   ctx.drawImage(fadeLayer, 0, 0);
   ctx.restore();
@@ -3816,7 +3852,7 @@ function drawFaded(alpha, fn) {
 
 function resetCtxState() {
   while (ctxSaveDepth > 0) ctx.restore();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
 }
@@ -3870,7 +3906,7 @@ const HUD_SCALE     = 1;
 const UI_REF_SAFE_X = 36; // HUD margin from the window edges (where the old frame's inner edge was)
 let layoutCache = null;
 function layout() {
-  const w = canvas.width, h = canvas.height;
+  const w = screenW, h = screenH;
   if (layoutCache && layoutCache.cw === w && layoutCache.ch === h) return layoutCache;
   const s = HUD_SCALE;
   const m = UI_REF_SAFE_X * s;
@@ -3880,6 +3916,69 @@ function layout() {
   return layoutCache;
 }
 
+
+// ===================== Leaderboard + kill feed (top right) =====================
+let leaderboardRows = [];   // [{ id, name, color, level }] top 5, from the server once a second
+const killFeed = [];        // [{ parts: [[text, color|null], ...], t0 }]
+const FEED_TIME = 7000, FEED_FADE = 1000; // ms on screen, ms fade-out at the end
+
+function drawLeaderboardAndFeed() {
+  if (!myId) return;
+  const W = 210, pad = 14, rowH = 22, right = screenW - STATUS_PANEL_CONFIG.corner, top = STATUS_PANEL_CONFIG.corner;
+  const x = right - W;
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  let y = top;
+  if (leaderboardRows.length) {
+    const h = pad * 2 + 20 + leaderboardRows.length * rowH;
+    ctx.fillStyle = 'rgba(5,5,5,0.82)';
+    ctx.beginPath(); ctx.roundRect(x, y, W, h, 18); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(x, y, W, h, 18); ctx.stroke();
+    ctx.font = '15px "Pixelify Sans"'; ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left';
+    ctx.fillText('leaderboard', x + pad, y + pad + 8);
+    leaderboardRows.forEach((r, i) => {
+      const ry = y + pad + 20 + i * rowH + rowH / 2 + 2;
+      const me = r.id === myId;
+      if (me) { ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.beginPath(); ctx.roundRect(x + 6, ry - rowH / 2 + 1, W - 12, rowH - 2, 8); ctx.fill(); }
+      ctx.font = '12px "Pixelify Sans"';
+      ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.textAlign = 'left';
+      ctx.fillText(String(i + 1), x + pad, ry);
+      ctx.fillStyle = r.color || '#fff';
+      ctx.beginPath(); ctx.arc(x + pad + 18, ry, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.font = '13px "Pixelify Sans"'; ctx.fillStyle = me ? '#ffffff' : 'rgba(255,255,255,0.85)';
+      let name = r.name;
+      while (ctx.measureText(name).width > W - pad * 2 - 80 && name.length > 3) name = name.slice(0, -1);
+      if (name !== r.name) name += '…';
+      ctx.fillText(name, x + pad + 30, ry);
+      ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.font = '12px "Pixelify Sans"';
+      ctx.fillText(`lvl ${r.level}`, right - pad, ry);
+    });
+    y += h + 10;
+  }
+  // Kill feed under it: newest at the top, each line a small tinted pill, fading out at the end.
+  const now = performance.now();
+  for (let i = killFeed.length - 1; i >= 0; i--) if (now - killFeed[i].t0 > FEED_TIME) killFeed.splice(i, 1);
+  ctx.font = '12px "Pixelify Sans"';
+  for (let i = killFeed.length - 1, n = 0; i >= 0 && n < 5; i--, n++) {
+    const f = killFeed[i], age = now - f.t0;
+    const a = Math.min(1, age / 150) * Math.min(1, (FEED_TIME - age) / FEED_FADE);
+    const tw = f.parts.reduce((w, [t]) => w + ctx.measureText(t).width, 0);
+    const lw = tw + 20, lx = right - lw;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(5,5,5,0.82)';
+    ctx.beginPath(); ctx.roundRect(lx, y, lw, 24, 12); ctx.fill();
+    let tx = lx + 10;
+    ctx.textAlign = 'left';
+    for (const [t, c] of f.parts) {
+      ctx.fillStyle = c || 'rgba(255,255,255,0.6)';
+      ctx.fillText(t, tx, y + 13);
+      tx += ctx.measureText(t).width;
+    }
+    y += 30;
+  }
+  ctx.restore();
+}
 
 // ===================== Drones (client) =====================
 // Server: DRONE_TYPES in server.js. Up to 4 drones in any mix; each type has a tier shared by its drones.
@@ -3921,15 +4020,53 @@ function droneHudClick(x, y) {
   return false;
 }
 
+// SVG textures rasterized once at a large size, then drawn down: crisp at any zoom and on Retina screens.
+const hiResCache = new Map();
+function hiResImage(path, px = 192) {
+  const key = `${path}|${px}`;
+  let c = hiResCache.get(key);
+  if (c) return c;
+  const img = texImg(path);
+  if (!img._loaded || !img.naturalWidth) return null;
+  const k = px / Math.max(img.naturalWidth, img.naturalHeight);
+  c = document.createElement('canvas');
+  c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  hiResCache.set(key, c);
+  return c;
+}
+
 function drawDroneSprite(type, sx, sy, angle, size, alpha = 1) {
-  const img = texImg(droneTypes[type]?.texture || '');
-  if (!img._loaded) return;
+  const art = hiResImage(droneTypes[type]?.texture || '', 192);
+  if (!art) return;
   ctx.save();
   ctx.globalAlpha *= alpha;
   ctx.translate(sx, sy);
   ctx.rotate(angle + Math.PI / 2); // texture up = nose
-  ctx.drawImage(img, -size / 2, -size / 2, size, size);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(art, -size / 2, -size / 2, size, size);
   ctx.restore();
+}
+
+// Clip (on the current save state) everything inside the bodies of rocks near the segment (sx,sy)–(ex,ey).
+function clipOutRockBodies(sx, sy, ex, ey) {
+  ctx.beginPath();
+  ctx.rect(-10, -10, viewW + 20, viewH + 20);
+  const L2 = (ex - sx) ** 2 + (ey - sy) ** 2 || 1;
+  for (const rb of rockBodiesOnScreen) {
+    const tt = Math.max(0, Math.min(1, ((rb.x - sx) * (ex - sx) + (rb.y - sy) * (ey - sy)) / L2));
+    if (Math.hypot(rb.x - (sx + (ex - sx) * tt), rb.y - (sy + (ey - sy) * tt)) > rb.size / 2 + 4) continue;
+    const pts = rockBodyPoly(rb.key, rb.size);
+    if (!pts) continue;
+    const c = Math.cos(rb.a), sn = Math.sin(rb.a);
+    pts.forEach(([x, y], i) => {
+      const px = rb.x + x * c - y * sn, py = rb.y + x * sn + y * c;
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    });
+    ctx.closePath();
+  }
+  ctx.clip('evenodd');
 }
 
 function drawDrones(camX, camY) {
@@ -3946,23 +4083,7 @@ function drawDrones(camX, camY) {
     const ex = sx + Math.cos(b.a) * b.len, ey = sy + Math.sin(b.a) * b.len;
     const k = 1 - t * t; // holds full width, then collapses
     ctx.save();
-    // Clip out the bodies of rocks the beam crosses: it shows over their hp ring and past them.
-    ctx.beginPath();
-    ctx.rect(-10, -10, viewW + 20, viewH + 20);
-    const L2 = (ex - sx) ** 2 + (ey - sy) ** 2 || 1;
-    for (const rb of rockBodiesOnScreen) {
-      const tt = Math.max(0, Math.min(1, ((rb.x - sx) * (ex - sx) + (rb.y - sy) * (ey - sy)) / L2));
-      if (Math.hypot(rb.x - (sx + (ex - sx) * tt), rb.y - (sy + (ey - sy) * tt)) > rb.size / 2 + 4) continue;
-      const pts = rockBodyPoly(rb.key, rb.size);
-      if (!pts) continue;
-      const c = Math.cos(rb.a), sn = Math.sin(rb.a);
-      pts.forEach(([x, y], i) => {
-        const px = rb.x + x * c - y * sn, py = rb.y + x * sn + y * c;
-        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
-      });
-      ctx.closePath();
-    }
-    ctx.clip('evenodd');
+    clipOutRockBodies(sx, sy, ex, ey); // shows over rock hp rings and past rocks, never over their centers
     ctx.lineCap = 'round';
     ctx.strokeStyle = b.c; ctx.lineWidth = 12 * k + 1;
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
@@ -3971,8 +4092,38 @@ function drawDrones(camX, camY) {
     ctx.restore();
   }
 
+  // Laser ships: a steady beam from the lens while firing, in the ship's color (same look as drone beams).
+  const beamShips = [];
+  if (!localPlayer.dead && localPlayer.lz > 0) beamShips.push([localPlayer, localPlayer.x, localPlayer.y, localPlayer.color]);
+  for (const [, q] of remotePlayers) if (!q.dead && q.lz > 0) beamShips.push([q, q.renderX ?? q.x, q.renderY ?? q.y, q.color]);
+  for (const [q, qx, qy, col] of beamShips) {
+    const m = gunMuzzle(shipTypes, q.shipType, 0, qx, qy, q.angle);
+    if (!m) continue;
+    const sx = viewW / 2 + torusDelta(m.x, camX, WORLD_W), sy = viewH / 2 + torusDelta(m.y, camY, WORLD_H);
+    const ex = sx + Math.cos(m.angle) * q.lz, ey = sy + Math.sin(m.angle) * q.lz;
+    const shimmer = Math.sin(now / 45) * 0.8;
+    ctx.save();
+    clipOutRockBodies(sx, sy, ex, ey);
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = 0.22; ctx.strokeStyle = col; ctx.lineWidth = 16 + shimmer * 2;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.globalAlpha = 1; ctx.lineWidth = 8 + shimmer;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+    // hit point: a small pulsing ring; lens glow at the start
+    const maxLen = (shipTypes[q.shipType]?.beam?.len || 900) * 0.98;
+    if (q.lz < maxLen) {
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(ex, ey, 7 + 3 * Math.abs(Math.sin(now / 60)), 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(sx, sy, 4.5 + shimmer * 0.6, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
   for (const [ownerId, list] of owners) {
-    for (const [uid, ti, x, y, a, hpf, phase] of list) {
+    for (const [uid, ti, x, y, a, hpf, phase, tier] of list) {
       const type = droneOrder[ti];
       if (!type) continue;
       const key = `${ownerId}:${uid}`;
@@ -3991,7 +4142,8 @@ function drawDrones(camX, camY) {
         ctx.save();
         ctx.strokeStyle = col; ctx.globalAlpha = 0.35 + 0.35 * Math.sin(now / 50) ** 2;
         ctx.lineWidth = 2; ctx.setLineDash([10, 8]);
-        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(r.a) * 760, sy + Math.sin(r.a) * 760); ctx.stroke();
+        const bl = droneTypes[type]?.beamLen?.[(tier || 1) - 1] ?? 760; // beam length grows with the drone's tier
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(r.a) * bl, sy + Math.sin(r.a) * bl); ctx.stroke();
         ctx.setLineDash([]); ctx.globalAlpha = 0.9; ctx.lineWidth = 2.5;
         ctx.beginPath(); ctx.arc(sx, sy, 22 + 4 * Math.sin(now / 70), 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
@@ -4233,7 +4385,7 @@ function draw() {
   // World: everything up to the ships' own overlays, in view units zoomed to the window. Scaling from
   // the canvas origin keeps the view center (the local player) at the window center.
   ctx.save();
-  ctx.setTransform(viewZoom, 0, 0, viewZoom, 0, 0);
+  ctx.setTransform(viewZoom * DPR, 0, 0, viewZoom * DPR, 0, 0);
   const worldReady = drawWorld();
   ctx.restore(); // back to screen space: the HUD below is never zoomed
 
@@ -4253,6 +4405,7 @@ function draw() {
     safeLayer('upgradeBar', drawUpgradeBar);
     safeLayer('droneShop', drawDroneShop);
     safeLayer('droneDock', drawDroneDock);
+    safeLayer('leaderboard', drawLeaderboardAndFeed);
     safeLayer('classMenu', drawClassMenu);
   });
   // A fading or hidden HUD takes no clicks or hovers (its hit boxes are rebuilt when it draws again).
@@ -4344,10 +4497,10 @@ function drawStars(camX, camY) {
 // Layout measured from public/textures/interface/classes/demoscreenupgrade.svg at 1920×1080 and
 // scaled with the viewport. Values are reference pixels at that size. Cards are click-only.
 
-const CLASS_CARD_SCALE       = 1 / 1.5; // cards (art, border, radius, name, gap) vs the mockup's 256×224
-const CLASS_CARD_W           = 256 * CLASS_CARD_SCALE; // outer size incl. the border (≈171×149)
-const CLASS_CARD_H           = 224 * CLASS_CARD_SCALE;
-const CLASS_CARD_GAP         = 32 * CLASS_CARD_SCALE;
+const CLASS_CARD_SCALE       = 1 / 1.5; // border/radius/name scale vs the old 256×224 mockup
+const CLASS_CARD_W           = 200;  // new-style card: tinted panel, static ship + bullets preview, name, description
+const CLASS_CARD_H           = 232;
+const CLASS_CARD_GAP         = 16;
 const CLASS_CARD_BORDER      = 4 * CLASS_CARD_SCALE;
 const CLASS_CARD_RADIUS      = 14 * CLASS_CARD_SCALE;
 const CLASS_CARD_FILL = '#0b0b0b'; // opaque: the world never shows through a class card
@@ -4470,6 +4623,60 @@ function tintedClassArt(icon, color, w, h) {
   return entry.canvas;
 }
 
+// Static card preview for a class: the ship pointing up and a few bullets ahead of each gun along its
+// firing direction (mines behind), all in the player's color. Built once per class/color/size.
+const classPreviewCache = new Map();
+function classPreviewCanvas(id, color, W, H) {
+  const key = `${id}|${color}|${W}x${H}`;
+  if (classPreviewCache.has(key)) return classPreviewCache.get(key);
+  const st = shipTypes[id];
+  const img = st && texImg(st.texture);
+  if (!img || !img._loaded) return null;
+  const guns = st.guns || [];
+  for (const g of guns) if (!getBulletAsset(g.bullet).ready) return null;
+  const ts = st.texScale ?? shipTextureScale;
+  const sw = img.naturalWidth * ts, sh = img.naturalHeight * ts; // ship size in world units
+  // Layout in world units: ship near the bottom, bullets flying up (or down for mines).
+  const DIST = [18, 34, 50];
+  const items = [];
+  let minY = -sh / 2, maxY = sh / 2, minX = -sw / 2, maxX = sw / 2;
+  for (const g of guns) {
+    const a = (g.dir || 0) * Math.PI / 180;
+    const mx = g.side, my = -g.forward;
+    const { bw, bh } = getBulletAsset(g.bullet);
+    const mine = Math.abs(g.dir || 0) > 90;
+    const dists = mine ? [14, 32] : g.bullet === 'railgun' ? [34] : DIST;
+    for (const d of dists) {
+      const bx = mx + Math.sin(a) * d, by = my - Math.cos(a) * d;
+      items.push({ g, bx, by, a, bw, bh });
+      minX = Math.min(minX, bx - bw); maxX = Math.max(maxX, bx + bw);
+      minY = Math.min(minY, by - bh); maxY = Math.max(maxY, by + bh);
+    }
+  }
+  const pad = 6;
+  const k = Math.min(W / (maxX - minX + pad * 2), H / (maxY - minY + pad * 2));
+  const ox = W / 2 - (minX + maxX) / 2 * k, oy = H / 2 - (minY + maxY) / 2 * k;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g2 = c.getContext('2d');
+  g2.imageSmoothingEnabled = true; g2.imageSmoothingQuality = 'high';
+  for (const it of items) {
+    const { img: bimg } = getBulletAsset(it.g.bullet);
+    g2.save();
+    g2.translate(ox + it.bx * k, oy + it.by * k);
+    g2.rotate(it.a);
+    g2.drawImage(bimg, -it.bw * k / 2, -it.bh * k / 2, it.bw * k, it.bh * k);
+    g2.restore();
+  }
+  g2.drawImage(img, ox - sw / 2 * k, oy - sh / 2 * k, sw * k, sh * k);
+  // Tint everything: white → player color, black stays black, alpha kept.
+  const alpha = document.createElement('canvas'); alpha.width = W; alpha.height = H;
+  alpha.getContext('2d').drawImage(c, 0, 0);
+  g2.globalCompositeOperation = 'multiply'; g2.fillStyle = color; g2.fillRect(0, 0, W, H);
+  g2.globalCompositeOperation = 'destination-in'; g2.drawImage(alpha, 0, 0);
+  classPreviewCache.set(key, c);
+  return c;
+}
+
 // Appear progress of part i (0 = title, 1.. = cards), eased: 0 hidden → 1 fully in.
 function classPartProgress(i) {
   return easeOutCubic((classMenu.clock - i * CLASS_APPEAR_STAGGER) / CLASS_APPEAR_TIME);
@@ -4486,7 +4693,7 @@ function drawClassMenu() {
   // Top middle of the window: centered horizontally, the menu's top (y = 0 of the mockup values)
   // CLASS_MENU_TOP below the window top.
   const oy = Math.round(CLASS_MENU_TOP * s);
-  const x0 = Math.round(canvas.width / 2 - (menuW * s) / 2);
+  const x0 = Math.round(screenW / 2 - (menuW * s) / 2);
   const level = classMenu.options[0].level;
   const color = localPlayer.color || '#ffffff';
 
@@ -4526,35 +4733,49 @@ function drawClassMenu() {
     ctx.scale(scale, scale);
     ctx.translate(-(x + w / 2), -(y + h / 2));
 
-    // Frame (mockup: rect inset by half the border, white stroke, rounded).
-    const inset = CLASS_CARD_BORDER / 2 * s;
-    ctx.fillStyle = CLASS_CARD_FILL;
-    roundRect(ctx, x + inset, y + inset, w - inset * 2, h - inset * 2, CLASS_CARD_RADIUS * s);
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = Math.max(1, CLASS_CARD_BORDER * s);
-    ctx.stroke();
+    // New-style card: dark tint like the top-left panel, white frame on hover.
+    ctx.fillStyle = '#080808'; // opaque: nothing shows through a card
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, px(18)); ctx.fill();
+    ctx.strokeStyle = hv > 0 ? `rgba(255,255,255,${(0.25 + 0.75 * hv).toFixed(2)})` : 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = hv > 0 ? 3 : 1.5;
+    ctx.beginPath(); ctx.roundRect(x + 1.5, y + 1.5, w - 3, h - 3, px(17)); ctx.stroke();
 
-    const art = opt.icon ? tintedClassArt(opt.icon, color, w, h) : null;
-    if (art) ctx.drawImage(art, x, y, w, h);
+    // Static preview: the ship (pointing up) and its bullets laid out ahead of each gun.
+    const pvH = px(132), pvW = w - px(16);
+    const pv = classPreviewCanvas(opt.id, color, Math.round(pvW * DPR), Math.round(pvH * DPR));
+    if (pv) {
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(pv, x + px(8), y + px(8), pvW, pvH);
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(x + px(16), y + px(146), w - px(32), 1);
 
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#ffffff';
-    ctx.font = `${px(CLASS_NAME_FONT_PX)}px "Pixelify Sans"`;
-    ctx.textAlign = 'right';
-    ctx.fillText(opt.name, x + px(CLASS_NAME_RIGHT), y + px(CLASS_NAME_BASELINE));
+    ctx.font = `${px(20)}px "Pixelify Sans"`;
+    ctx.fillText(opt.name, x + px(16), y + px(172));
     if (!opt.available) {
-      ctx.font = `${px(CLASS_SOON_FONT_PX)}px "Pixelify Sans"`;
-      ctx.fillText('soon', x + w - px(12), y + px(24));
+      ctx.font = `${px(13)}px "Pixelify Sans"`; ctx.textAlign = 'right';
+      ctx.fillText('soon', x + w - px(16), y + px(172));
+      ctx.textAlign = 'left';
+    }
+    // Description, wrapped to the card
+    ctx.font = `${px(12)}px "Pixelify Sans"`;
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    {
+      const words = (opt.hint || '').split(' '); let line = '', ly = y + px(192);
+      for (const wd of words) {
+        const test = line ? `${line} ${wd}` : wd;
+        if (ctx.measureText(test).width > w - px(32) && line) { ctx.fillText(line, x + px(16), ly); line = wd; ly += px(15); }
+        else line = test;
+      }
+      if (line) ctx.fillText(line, x + px(16), ly);
     }
 
-    // Hover tint + click flash, same as the stat upgrade cards.
-    const innerInset = CLASS_CARD_BORDER * s;
-    const innerR = Math.max(0, CLASS_CARD_RADIUS * s - innerInset / 2);
-    if (hv > 0) {
-      ctx.fillStyle = `rgba(255,255,255,${(0.07 * hv).toFixed(3)})`;
-      roundRect(ctx, x + innerInset, y + innerInset, w - innerInset * 2, h - innerInset * 2, innerR);
-      ctx.fill();
-    }
+    // Click flash, same as the stat upgrade cards.
+    const innerInset = 3;
+    const innerR = Math.max(0, px(18) - innerInset);
     const f = classMenu.flash;
     if (f && f.id === opt.id) {
       const a = Math.max(0, 0.45 - (performance.now() - f.t) / 250 * 0.45);
@@ -4567,13 +4788,6 @@ function drawClassMenu() {
     ctx.restore();
   });
 
-  if (hoverHint) {
-    ctx.globalAlpha = classPartProgress(n);
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'left';
-    ctx.font = `${px(CLASS_HINT_FONT_PX)}px "Pixelify Sans"`;
-    ctx.fillText(hoverHint, x0, oy + px(CLASS_CARD_TOP + CLASS_CARD_H + CLASS_HINT_GAP));
-  }
   ctx.restore();
 }
 
@@ -4730,7 +4944,7 @@ function drawWorldMap() {
   const mapScale = side / WORLD_W;
   for (const rock of serverRocks) {
     if (rock.k === 'xp') continue;
-    ctx.fillStyle = (rock.texturePath || '').startsWith('goldrocks') ? '#f0b33a' : 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = (rock.texturePath || '').startsWith('goldrocks') ? '#f0b33a' : (rock.texturePath || '').startsWith('wrecks') ? '#9fb3d1' : 'rgba(255,255,255,0.85)';
     ctx.beginPath();
     ctx.arc(toMapX(rock.x), toMapY(rock.y), Math.max(MAP_ROCK_MIN_R, rock.r * mapScale), 0, Math.PI * 2);
     ctx.fill();
@@ -4812,8 +5026,8 @@ function drawWorldMap() {
     const lh = px(MAP_TIP_FONT_PX) + px(4), padT = px(8);
     const tw = Math.max(...lines.map(l => ctx.measureText(l).width)) + padT * 2, th = lh * lines.length + padT * 2 - px(4);
     let tx = Math.round(mouseX + px(16)), ty = Math.round(mouseY + px(16));
-    if (tx + tw > canvas.width) tx = Math.round(mouseX - px(16) - tw);
-    if (ty + th > canvas.height) ty = Math.round(mouseY - px(16) - th);
+    if (tx + tw > screenW) tx = Math.round(mouseX - px(16) - tw);
+    if (ty + th > screenH) ty = Math.round(mouseY - px(16) - th);
     ctx.fillStyle = '#050505';
     ctx.beginPath(); ctx.roundRect(tx, ty, tw, th, 10); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.25)';
