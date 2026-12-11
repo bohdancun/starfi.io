@@ -877,8 +877,7 @@ window.addEventListener("keydown", e => {
   const typed = cheatBuffer + e.key.toLowerCase();
   const cheatTail = CHEATS.some(code => { for (let n = code.length; n >= 3; n--) if (typed.endsWith(code.slice(0, n))) return true; return false; });
   if (!typing && droneShopOpen && digit >= 0 && digit < droneOrder.length) {
-    // Shop open: 1–4 buys one more drone of that type, Shift+1–4 upgrades the type.
-    if (e.shiftKey) sendDroneUpgrade(droneOrder[digit]); else sendDroneBuy(droneOrder[digit]);
+    sendDroneBuy(droneOrder[digit]); // shop open: 1–4 buys a drone of that type
     droneFlashTime[digit] = performance.now();
   } else if (!typing && digit >= 0 && digit < UPGRADE_DEFS_CLIENT.length) {
     sendUpgrade(UPGRADE_DEFS_CLIENT[digit].id);
@@ -893,8 +892,11 @@ window.addEventListener("keydown", e => {
     if (droneShopOpen) upgradeBarHidden = true;
   }
   if (!typing && !e.repeat && !cheatTail) {
-    const slot = droneKeys.indexOf(e.key.toUpperCase()); // Z X C V = dock slots 1–4: follow / hold
-    if (slot >= 0 && localPlayer.drones?.slots?.[slot]) sendDroneMode(slot);
+    // Z X C V = dock slots 1–4: follow / hold; with Shift: upgrade that drone.
+    const slot = droneKeys.indexOf(e.key.toUpperCase());
+    if (slot >= 0 && localPlayer.drones?.slots?.[slot]) {
+      if (e.shiftKey) sendDroneUpgrade(slot); else sendDroneMode(slot);
+    }
   }
   // Dev only (Vite dev server; stripped from production builds): P spawns a pirate group near us,
   // F9 toggles the pirate AI debug overlay. The server also refuses these in production.
@@ -3899,7 +3901,7 @@ const DRONE_DRAW = 30;
 
 const droneSend = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
 const sendDroneBuy = type => droneSend({ type: 'buyDrone', id: type });
-const sendDroneUpgrade = type => droneSend({ type: 'upgradeDrone', id: type });
+const sendDroneUpgrade = slot => droneSend({ type: 'upgradeDrone', slot });
 const sendDroneMode = slot => droneSend({ type: 'droneMode', slot });
 const sendDroneSell = slot => droneSend({ type: 'sellDrone', slot });
 
@@ -4018,8 +4020,9 @@ function drawGoldGem(cx, cy, size = 10) {
 // Dock: one 56 px chip per drone, in a column under the status bars. Nothing until the first purchase.
 function drawDroneDock() {
   if (!myId || localPlayer.dead) return;
-  const slots = localPlayer.drones?.slots || [], tiers = localPlayer.drones?.tiers || {};
+  const slots = localPlayer.drones?.slots || [];
   if (!slots.length) return;
+  const gold = Math.floor(localPlayer.gemCount || 0);
   const S = 56, G = 10, x0 = STATUS_PANEL_CONFIG.corner;
   let y = hudPanelBottom + 26;
   ctx.save();
@@ -4045,13 +4048,27 @@ function drawDroneDock() {
     ctx.fillStyle = 'rgba(255,255,255,0.6)';
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillText(droneKeys[i] || '', x0 + 8, y + 11);
-    drawPips(x0 + S - 18, y + 11, tiers[d.type] || 1, 3, def.color, 5, 2);
+    drawPips(x0 + S - 18, y + 11, d.tier || 1, 3, def.color, 5, 2);
+    const upPrice = d.tier < 3 ? def.upgrade[d.tier - 1] : null;
     drawDroneSprite(d.type, x0 + S / 2, y + S / 2 + 3, -Math.PI / 2, 28, rebuilding ? 0.3 : d.hold ? 0.7 : 1);
     if (rebuilding) {
       ctx.font = '12px "Pixelify Sans"'; ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.textAlign = 'center';
       ctx.fillText(`${d.rb}s`, x0 + S / 2, y + S - 9);
     }
     droneHitBoxes.push({ x: x0, y, w: S, h: S, id: i, kind: 'mode' });
+    if (hovered && upPrice !== null) {
+      // Upgrade button on the chip's bottom-right corner (this drone only)
+      const ux = x0 + S - 4, uy = y + S - 4, ur = 10, can = gold >= upPrice;
+      const overU = Math.hypot(mouseX - ux, mouseY - uy) <= ur + 2;
+      ctx.fillStyle = overU && can ? def.color : '#1a1a1a';
+      ctx.beginPath(); ctx.arc(ux, uy, ur, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = can ? (overU ? '#ffffff' : def.color) : 'rgba(255,255,255,0.3)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(ux, uy, ur, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.strokeStyle = overU && can ? '#000000' : can ? '#ffffff' : 'rgba(255,255,255,0.35)';
+      ctx.beginPath(); ctx.moveTo(ux - 4, uy + 1.5); ctx.lineTo(ux, uy - 3); ctx.lineTo(ux + 4, uy + 1.5); ctx.stroke();
+      if (can) droneHitBoxes.push({ x: ux - ur - 2, y: uy - ur - 2, w: 2 * ur + 4, h: 2 * ur + 4, id: i, kind: 'upgrade' });
+    }
     if (hovered) {
       // Delete button on the chip's top-right corner
       const bx = x0 + S - 4, by = y + 4, br = 10;
@@ -4064,20 +4081,23 @@ function drawDroneDock() {
       ctx.beginPath(); ctx.moveTo(bx - 4, by - 4); ctx.lineTo(bx + 4, by + 4); ctx.moveTo(bx + 4, by - 4); ctx.lineTo(bx - 4, by + 4); ctx.stroke();
       droneHitBoxes.push({ x: bx - br - 2, y: by - br - 2, w: 2 * br + 4, h: 2 * br + 4, id: i, kind: 'sell' });
       // Tooltip to the right
-      const refund = Math.floor(def.price * 0.5);
-      const l1 = rebuilding ? `${def.name} · rebuilding` : `${def.name} · ${d.hold ? 'holding' : 'following'}`;
-      const l2 = `${droneKeys[i]} or click: follow / hold`, l3 = `×: delete (+${refund} gold)`;
+      const refund = Math.floor((d.spent || def.price) * 0.5);
+      const l1 = rebuilding ? `${def.name} · tier ${d.tier} · rebuilding` : `${def.name} · tier ${d.tier} · ${d.hold ? 'holding' : 'following'}`;
+      const l2 = `${droneKeys[i]} or click: follow / hold`;
+      const l3 = upPrice === null ? 'max tier' : `⇧${droneKeys[i]} or ↑: upgrade · ${upPrice} gold`;
+      const l4 = `×: delete (+${refund} gold)`;
       ctx.font = '12px "Pixelify Sans"';
-      const tw = Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width, ctx.measureText(l3).width) + 20;
+      const tw = Math.max(...[l1, l2, l3, l4].map(t => ctx.measureText(t).width)) + 20;
       const tx = x0 + S + 18, ty = y;
       ctx.fillStyle = '#050505';
-      ctx.beginPath(); ctx.roundRect(tx, ty, tw, 58, 10); ctx.fill();
+      ctx.beginPath(); ctx.roundRect(tx, ty, tw, 74, 10); ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.roundRect(tx, ty, tw, 58, 10); ctx.stroke();
+      ctx.beginPath(); ctx.roundRect(tx, ty, tw, 74, 10); ctx.stroke();
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#ffffff'; ctx.fillText(l1, tx + 10, ty + 14);
       ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillText(l2, tx + 10, ty + 30);
-      ctx.fillStyle = overX ? '#ff8a80' : 'rgba(255,255,255,0.55)'; ctx.fillText(l3, tx + 10, ty + 46);
+      ctx.fillStyle = upPrice === null ? 'rgba(255,215,0,0.9)' : gold >= upPrice ? def.color : '#ff8a80'; ctx.fillText(l3, tx + 10, ty + 46);
+      ctx.fillStyle = overX ? '#ff8a80' : 'rgba(255,255,255,0.55)'; ctx.fillText(l4, tx + 10, ty + 62);
     }
     y += S + G;
   });
@@ -4098,7 +4118,7 @@ function drawDroneShop() {
   if (droneShopSlideY >= DRONE_SHOP_HIDDEN - 2) return;
   const originY = bottomY - (cardH - droneShopSlideY) * us;
   const gold = Math.floor(localPlayer.gemCount || 0), lvl = localPlayer.level || 1;
-  const slots = localPlayer.drones?.slots || [], tiers = localPlayer.drones?.tiers || {};
+  const slots = localPlayer.drones?.slots || [];
   const full = slots.length >= droneSlots;
   const lmx = (mouseX - originX) / us, lmy = (mouseY - originY) / us;
 
@@ -4128,18 +4148,16 @@ function drawDroneShop() {
   roundRect(ctx, hx, hy - 10, sw, 20, 10); ctx.fill();
   ctx.fillStyle = full ? '#ff8a80' : 'rgba(255,255,255,0.7)'; ctx.fillText(sText, hx + 8, hy + 1);
   const w1 = drawKeyHint('B', 'hide', totalW, hy, 'right', 12);
-  const w2 = drawKeyHint('⇧ 1–4', 'upgrade', totalW - w1 - 14, hy, 'right', 12);
+  const w2 = drawKeyHint('⇧Z–V', 'upgrade a drone', totalW - w1 - 14, hy, 'right', 12);
   drawKeyHint('1–4', 'buy', totalW - w1 - w2 - 28, hy, 'right', 12);
 
   droneOrder.forEach((type, i) => {
     const def = droneTypes[type];
     if (!def) return;
     const owned = slots.filter(d => d.type === type).length;
-    const tier = owned ? (tiers[type] || 1) : 0;
     const locked = lvl < def.unlockLevel;
     const canBuy = !locked && !full && gold >= def.price;
-    const upPrice = tier >= 1 && tier < 3 ? def.upgrade[tier - 1] : null;
-    const canUp = upPrice !== null && gold >= upPrice;
+    const canUp = false;
     const bx = i * (cardW + gap), by = 0;
     ctx.globalAlpha = locked ? 0.5 : 1;
 
@@ -4162,7 +4180,6 @@ function drawDroneShop() {
       ctx.font = '12px "Pixelify Sans"'; ctx.fillStyle = 'rgba(255,255,255,0.55)';
       ctx.fillText(`×${owned}`, bx + 68 + nw + 6, by + 24);
     }
-    drawPips(bx + cardW - 30, by + 17, tier, 3, def.color, 6, 3);
     ctx.font = '11px "Pixelify Sans"'; ctx.fillStyle = 'rgba(255,255,255,0.6)';
     const words = def.desc.split(' '); let line = '', ly = by + 50;
     for (const w of words) {
@@ -4197,12 +4214,9 @@ function drawDroneShop() {
         if (full) { ctx.font = '12px "Pixelify Sans"'; ctx.fillStyle = '#ff8a80'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText('slots full', x + 9, cy); }
         else priceLabel(x, cy, 'buy', def.price, gold >= def.price);
       });
-      button(bx + 14 + half + 8, half, canUp, 'upgrade', (x, cy) => {
-        ctx.font = '12px "Pixelify Sans"'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-        if (tier >= 3) { ctx.fillStyle = 'rgba(255,215,0,0.9)'; ctx.fillText('max tier', x + 9, cy); }
-        else if (!tier) { ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillText('upgrade', x + 9, cy); }
-        else priceLabel(x, cy, 'tier ' + (tier + 1), upPrice, gold >= upPrice);
-      });
+      // Upgrades are per drone, from the dock; show the tier prices here for reference.
+      ctx.font = '11px "Pixelify Sans"'; ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(`tiers: ${def.upgrade.join(' · ')}`, bx + 14 + half + 10, btnY + btnH / 2 + 1);
     }
 
     const flash = Math.max(0, 0.4 - (performance.now() - droneFlashTime[i]) / 250 * 0.4);

@@ -123,10 +123,9 @@ const SHIP_TYPES = {
     // Sprite 128×144. Short guns ±12px from center, long guns ±52px. At base stats: short 600 speed /
     // 7.2 dmg, long 850 speed / 14 dmg (damage ÷2.5 from the old 18 / 35; the multipliers keep the ratio).
     guns: [
-      { x: 52,  y: 72, bullet: 'short', cooldownMult: 1, damageMult: 18 / 25, speedMult: 600 / 700 },
-      { x: 76,  y: 72, bullet: 'short', cooldownMult: 1, damageMult: 18 / 25, speedMult: 600 / 700 },
-      { x: 12,  y: 72, bullet: 'long',  cooldownMult: 1, damageMult: 35 / 25, speedMult: 850 / 700 },
-      { x: 116, y: 72, bullet: 'long',  cooldownMult: 1, damageMult: 35 / 25, speedMult: 850 / 700 },
+      // Two guns only, either side of the center line.
+      { x: 40, y: 72, bullet: 'short', cooldownMult: 1, damageMult: 1, speedMult: 1 },
+      { x: 88, y: 72, bullet: 'short', cooldownMult: 1, damageMult: 1, speedMult: 1 },
     ],
     engines: [{ x: 28, y: 144 }, { x: 100, y: 144 }], // rear legs
   },
@@ -771,7 +770,7 @@ const BULLET_R = 3; // collision radius for bullets vs rock silhouettes (grazes 
 const BULLET_TYPES = {
   basic:  { texture: 'ships/sniper/basicbullet.svg',                 r: BULLET_R * 2, spread: 3, scale: 2 },
   sniper: { texture: 'ships/sniper/sniperbullet.svg',                r: 8,        spread: 0.75 },
-  short:  { texture: 'ships/prototwink/prototwinkshortbullet.svg',   r: BULLET_R, spread: 7 },
+  short:  { texture: 'ships/prototwink/prototwinkshortbullet.svg',   r: BULLET_R, spread: 10.5 }, // twink: 50% less precise (was 7)
   long:   { texture: 'ships/prototwink/prototwinklongbullet.svg',    r: BULLET_R, spread: 4 },
   // Tier 3. Optional: life (s, default BULLET_LIFE), noInherit (don't add the ship's velocity).
   scatter: { texture: 'ships/scatter/scatterbullet.svg', r: BULLET_R * 1.5, spread: 6 },
@@ -784,20 +783,20 @@ const BULLET_TYPES = {
 };
 
 // --- Drones: bought with gold (B shop). Up to DRONE_SLOTS drones in any mix (e.g. 3 mining + 1 laser).
-// Each type has a tier (1–3) shared by all your drones of that type. Per session, kept through death.
+// Every drone has its own tier (1–3), upgraded one by one from the dock. Per session, kept through death.
 // Per-tier values are [t1, t2, t3]. Ranges are measured from the owner (or the hold point when holding).
 const DRONE_SLOTS = 4;
 const DRONE_TYPES = {
-  mining:  { name: 'mining',  color: '#f0b33a', texture: 'drones/mining.svg',  unlockLevel: 1,  price: 60,  upgrade: [90, 140],
+  mining:  { name: 'mining',  color: '#f0b33a', texture: 'drones/mining.svg',  unlockLevel: 1,  price: 180, upgrade: [270, 420],
              hp: [60, 90, 130],  r: 14, accel: 1400, speed: 520, range: 480, fireCooldown: [0.42, 0.34, 0.26], damage: [7, 10, 14], bulletSpeed: 720,
              desc: 'mines rocks near you; the loot drops close to your ship.' },
-  defence: { name: 'defence', color: '#55a8ff', texture: 'drones/defence.svg', unlockLevel: 1,  price: 60,  upgrade: [90, 140],
+  defence: { name: 'defence', color: '#55a8ff', texture: 'drones/defence.svg', unlockLevel: 1,  price: 180, upgrade: [270, 420],
              hp: [120, 180, 260], r: 16, accel: 2200, speed: 640, orbitR: 74, orbitSpeed: [2.0, 2.4, 2.8], blockR: [22, 26, 30],
              desc: 'orbits you and blocks incoming bullets.' },
-  attack:  { name: 'attack',  color: '#ff5f55', texture: 'drones/attack.svg',  unlockLevel: 1,  price: 80,  upgrade: [120, 180],
+  attack:  { name: 'attack',  color: '#ff5f55', texture: 'drones/attack.svg',  unlockLevel: 1,  price: 240, upgrade: [360, 540],
              hp: [70, 100, 140], r: 14, accel: 1600, speed: 600, range: 620, fireCooldown: [0.5, 0.4, 0.32], damage: [9, 13, 18], bulletSpeed: 820,
              desc: 'shoots the nearest enemy, or wherever you shoot.' },
-  laser:   { name: 'laser',   color: '#b78cff', texture: 'drones/laser.svg',   unlockLevel: 20, price: 120, upgrade: [180, 260],
+  laser:   { name: 'laser',   color: '#b78cff', texture: 'drones/laser.svg',   unlockLevel: 20, price: 360, upgrade: [540, 780],
              hp: [70, 100, 140], r: 14, accel: 1400, speed: 560, range: 760, fireCooldown: [2.4, 2.0, 1.6], damage: [40, 58, 80], beamLen: 760,
              chargeTime: 0.5, beamTime: 0.4, // stop → aim (charge) → beam (stays put) → move again
              desc: 'stops, aims, then fires a beam through everything.' },
@@ -816,7 +815,7 @@ for (const d of Object.values(DRONE_TYPES)) {
 const DRONE_ORDER = ['mining', 'defence', 'attack', 'laser'];
 const DRONE_KEYS = ['Z', 'X', 'C', 'V']; // per dock slot
 const DRONE_REBUILD_TIME = 15; // s after a drone is destroyed
-const DRONE_SELL_REFUND = 0.5; // share of the buy price returned when you delete a drone
+const DRONE_SELL_REFUND = 0.5; // share of everything spent on a drone (buy + its upgrades) returned on delete
 const DRONE_TEXTURE_SCALE = 30 / 48; // drones are drawn 30 px wide
 const DRONE_TYPES_CLIENT = Object.fromEntries(Object.entries(DRONE_TYPES).map(([id, d]) => [id,
   { name: d.name, color: d.color, texture: d.texture, unlockLevel: d.unlockLevel, price: d.price, upgrade: d.upgrade, desc: d.desc, r: d.r,
@@ -922,6 +921,10 @@ const XP_MAGNET_FORCE = 1800;
 const GEM_DESPAWN = 20;
 const GEM_MAGNET_RADIUS = XP_MAGNET_RADIUS; // same reach as XP, always
 const GEM_MAGNET_FORCE = 900;               // weaker pull than XP, so gold still flies in slower
+// Magnet pull grows in proportion to the ship's max speed (upgrades included): the base ship (650) pulls with
+// the forces above, a ship twice as fast pulls twice as hard, so pickups keep up with faster ships.
+const MAGNET_REF_SPEED = 650;
+const magnetMult = p => (statsOf(p).maxSpeed || MAGNET_REF_SPEED) / MAGNET_REF_SPEED;
 
 // --- Pickup textures (gold coins, XP drops) ---
 // Denominations 5/3/1 for both; each has a folder of texture variants read at boot:
@@ -1536,7 +1539,6 @@ function createPlayer(ws, id, userId = null, name = null, savedData = null, pref
     input: { angle: 0, thrust: 0, shoot: false },
     lastFireSeq: 0, fireRequested: false, // press latch (see the 'input' handler)
     drones: [],        // dock order (see DRONE_TYPES); at most DRONE_SLOTS
-    droneTiers: {},    // type → tier 1–3, shared by all drones of that type
     nextDroneUid: 1,
   };
 }
@@ -1840,7 +1842,7 @@ wss.on('connection', (ws, req) => {
       } else if (msg.type === 'buyDrone') {
         buyDrone(player, msg.id);
       } else if (msg.type === 'upgradeDrone') {
-        upgradeDroneType(player, msg.id);
+        upgradeDrone(player, msg.slot | 0);
       } else if (msg.type === 'droneMode') {
         toggleDroneHold(player, msg.slot | 0);
       } else if (msg.type === 'sellDrone') {
@@ -2146,7 +2148,7 @@ function updateGems() {
       const mdy = torusDelta(p.y, g.y, WORLD_H);
       const mdist = Math.hypot(mdx, mdy);
       if (mdist < GEM_MAGNET_RADIUS && mdist > 1) {
-        const force = (1 - mdist / GEM_MAGNET_RADIUS) * GEM_MAGNET_FORCE;
+        const force = (1 - mdist / GEM_MAGNET_RADIUS) * GEM_MAGNET_FORCE * magnetMult(p);
         g.vx += (mdx / mdist) * force * DT;
         g.vy += (mdy / mdist) * force * DT;
       }
@@ -2181,7 +2183,7 @@ function updateXpDrops() {
       const mdy = torusDelta(p.y, x.y, WORLD_H);
       const mdist = Math.hypot(mdx, mdy);
       if (mdist < XP_MAGNET_RADIUS && mdist > 1) {
-        const force = (1 - mdist / XP_MAGNET_RADIUS) * XP_MAGNET_FORCE;
+        const force = (1 - mdist / XP_MAGNET_RADIUS) * XP_MAGNET_FORCE * magnetMult(p);
         x.vx += (mdx / mdist) * force * DT;
         x.vy += (mdy / mdist) * force * DT;
       }
@@ -3012,17 +3014,15 @@ function serializePirate(q) {
 // ===================== Drones =====================
 const beamQueue = []; // laser drone beams for clients: { x, y, a, len, c, life }
 
-const tierOf = (p, type) => p.droneTiers[type] || 1;
-const dv = (p, d, key) => { const v = DRONE_TYPES[d.type][key]; return Array.isArray(v) ? v[tierOf(p, d.type) - 1] : v; };
+const dv = (p, d, key) => { const v = DRONE_TYPES[d.type][key]; return Array.isArray(v) ? v[(d.tier || 1) - 1] : v; };
 
 function buyDrone(p, type) {
   const def = DRONE_TYPES[type];
   if (!def || p.dead || p.drones.length >= DRONE_SLOTS || (p.level || 1) < def.unlockLevel || p.gemCount < def.price) return;
   p.gemCount -= def.price;
-  if (!p.droneTiers[type]) p.droneTiers[type] = 1;
   const a = Math.random() * Math.PI * 2;
   const d = {
-    uid: p.nextDroneUid++, type, x: wrapX(p.x + Math.cos(a) * 50), y: wrapY(p.y + Math.sin(a) * 50), vx: 0, vy: 0, angle: p.angle,
+    uid: p.nextDroneUid++, type, tier: 1, spent: def.price, x: wrapX(p.x + Math.cos(a) * 50), y: wrapY(p.y + Math.sin(a) * 50), vx: 0, vy: 0, angle: p.angle,
     hold: false, hx: 0, hy: 0, cooldown: 0, rebuild: 0, orbit: a, hitAt: -99,
     phase: 0, phaseT: 0, aim: 0, // laser: 0 free, 1 charging (stopped, aiming), 2 beam (stopped)
   };
@@ -3030,22 +3030,22 @@ function buyDrone(p, type) {
   p.drones.push(d);
 }
 
-// Raises the tier of a type you own; every drone of that type gets the new max hp and is repaired.
-function upgradeDroneType(p, type) {
-  const def = DRONE_TYPES[type];
-  const tier = p.droneTiers[type] || 0;
-  if (!def || p.dead || tier < 1 || tier >= 3 || !p.drones.some(d => d.type === type)) return;
-  const price = def.upgrade[tier - 1];
+// Raises one drone's tier (its own max hp; a living drone is repaired).
+function upgradeDrone(p, slot) {
+  const d = p.drones[slot];
+  if (!d || p.dead || d.tier >= 3) return;
+  const price = DRONE_TYPES[d.type].upgrade[d.tier - 1];
   if (p.gemCount < price) return;
   p.gemCount -= price;
-  p.droneTiers[type] = tier + 1;
-  for (const d of p.drones) if (d.type === type && d.rebuild <= 0) d.hp = dv(p, d, 'hp');
+  d.spent += price;
+  d.tier++;
+  if (d.rebuild <= 0) d.hp = dv(p, d, 'hp');
 }
 
 function sellDrone(p, slot) {
   const d = p.drones[slot];
   if (!d) return;
-  p.gemCount += Math.floor(DRONE_TYPES[d.type].price * DRONE_SELL_REFUND);
+  p.gemCount += Math.floor(d.spent * DRONE_SELL_REFUND);
   p.drones.splice(slot, 1);
   if (d.rebuild <= 0) playerDiedQueue.push({ drone: d.type, owner: p.id, x: Math.round(d.x), y: Math.round(d.y) });
 }
@@ -3323,9 +3323,8 @@ function serializeDronesWorld(p) {
 // The owner's dock, in slot order, plus type tiers.
 function serializeDronesDock(p) {
   return {
-    slots: p.drones.map(d => ({ uid: d.uid, type: d.type, hp: Math.round(d.hp), mhp: dv(p, d, 'hp'), hold: d.hold, rb: Math.ceil(d.rebuild),
-                                hit: simTime() - d.hitAt < 0.6 })),
-    tiers: p.droneTiers,
+    slots: p.drones.map(d => ({ uid: d.uid, type: d.type, tier: d.tier, spent: d.spent, hp: Math.round(d.hp), mhp: dv(p, d, 'hp'),
+                                hold: d.hold, rb: Math.ceil(d.rebuild), hit: simTime() - d.hitAt < 0.6 })),
   };
 }
 
